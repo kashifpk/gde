@@ -2,21 +2,24 @@
 
 
 from typing import Literal, Any
-from enum import Enum
-from uuid import UUID
-
-from pydantic import BaseModel
-
 from datetime import datetime
 
+from pydantic import BaseModel, Field, ConfigDict
 
+from we_worker.schemas import Execution as WorkerExecution
+
+from . import DBFieldsMixin, DBRelationFieldsMixin
+from ..db.models import NodeMetaMixin
 # TODO: See if graph_info and tasks can be a single model, if not, it's ok too.
 # Perhaps having them separate would be fine? As for graph_info we can ask for input and config before
 # executing the workflow
 # May be rename these? GraphInfo = WorkflowInfo, etc.
 
 
-class GraphInfo(BaseModel):
+class GraphInfo(DBFieldsMixin, NodeMetaMixin):
+    model_config = ConfigDict(extra="allow")
+    _node_type: str = 'we-graph-info'
+
     name: str
     description: str = ""
     input: dict = {}
@@ -24,7 +27,9 @@ class GraphInfo(BaseModel):
     config: dict = {}
 
 
-class Task(BaseModel):
+class Task(DBFieldsMixin, NodeMetaMixin):
+    model_config = ConfigDict(extra="allow")
+    _node_type: str = 'we-task'
     _schema_extra = {"executor": {"choices": ["python", "os", "subgraph"]}}
 
     name: str
@@ -37,14 +42,29 @@ class Task(BaseModel):
     publish: dict = {}
 
 
-class Transition(BaseModel):
+class Transition(DBRelationFieldsMixin, NodeMetaMixin):
+    model_config = ConfigDict(extra="allow")
+    _node_type: str = 'we-transition'
+
     label: str | None = None
     condition: str | None = None
 
 
-class UserTask(BaseModel):
+class TaskGraphInstance(BaseModel):
+    """
+    A record for graph execution request.
+
+    Refers to a graph starting point (GraphInfo) and required input/config to run the graph.
+
+    This serves as a starting point for graph execution which creates ExecutionStart, Execution
+    and Next records/documents.
+    """
+
+    model_config = ConfigDict(extra="allow")
+    _node_type: str = 'we-tgi'
+
+    key_: str = Field(..., alias="_key")  # graph name
     name: str
-    label: str | None = None
     user_id: str | None = None
     task_graph_name: str
     config: dict = {}
@@ -54,11 +74,15 @@ class UserTask(BaseModel):
 
 
 class ExecutionStart(BaseModel):
-    id: UUID
+
+    model_config = ConfigDict(extra="allow")
+    _node_type: str = 'we-execution-start'
+
+    key_: str = Field(..., alias="_key")  # graph name
     label: str | None = None
     graph_name: str
     start_execution_id: str | None = None  # in case of subgraphs
-    user_task_id: str
+    tgi_id: str
     timestamp: datetime
     state: str | None = None
     finished_timestamp: datetime | None = None
@@ -70,25 +94,15 @@ class ExecutionStart(BaseModel):
     # task_graph = relationship(GraphInfo, "graph_name", cache=False)
 
 
-class Execution(BaseModel):
-    id: UUID
-    label: str | None = None
-    timestamp: datetime
-    start_execution_id: str
-    graph_step_name: str
-    executor: str
-    execute_async: bool
-    plugins: dict = {}
-    call: str
-    input: dict = {}
-    state: str | None = None
-    status: str | None = None
-    result: Any | None = None
-    errors: str | None = None
-
-    # start_node = relationship(ExecutionStart, "start_execution_id", cache=False)
+class Execution(WorkerExecution):
+    _node_type: str = 'we-execution'
 
 
 class Next(BaseModel):
+
+    model_config = ConfigDict(extra="allow")
+    _node_type: str = 'we-next'
+
+    key_: str = Field(..., alias="_key")  # graph name
     condition: str | None = None
     label: str | None = None

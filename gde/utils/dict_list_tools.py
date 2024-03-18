@@ -126,7 +126,7 @@ def value_lookup(keys, obj, call_callable=True):
     path does not exist.
     """
     new_obj = obj
-    if isinstance(keys, str) and keys.startswith('.'):
+    if isinstance(keys, str) and keys.startswith("."):
         keys = keys.lstrip(".").split(".")
 
     for k in keys:

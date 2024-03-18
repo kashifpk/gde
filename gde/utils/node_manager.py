@@ -25,8 +25,8 @@ class NodeManager:
     def post_process(self, node: Node | Link) -> dict:
         n_dict = node.model_dump(mode="json", by_alias=True, exclude=self.IGNORE_FIELDS)
 
-        node._meta = node._meta or NodeMetaInformation(**n_dict.get("_meta", {}))
-        n_dict["_meta"] = node._meta.model_dump(mode="json")
+        node.meta_ = node.meta_ or NodeMetaInformation(**n_dict.get("_meta", {}))
+        n_dict["_meta"] = node.meta_.model_dump(mode="json")
 
         if isinstance(node, Link):
             n_dict["source"] = n_dict["_from"].removeprefix(Node.__collection__ + "/")
@@ -34,9 +34,9 @@ class NodeManager:
             del n_dict["_from"]
             del n_dict["_to"]
 
-        if node._meta.node_type:
+        if node.meta_.node_type:
             # lookup node type
-            node_type: NodeType = self.node_types.get(node._meta.node_type, None)
+            node_type: NodeType = self.node_types.get(node.meta_.node_type, None)
             if node_type:
                 if node_type.label_field in n_dict:
                     # Set labe if label field exists in data

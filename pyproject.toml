@@ -16,12 +16,24 @@ typer = {extras = ["all"], version = "^0.9.0"}
 rich = "^13.6.0"
 python-slugify = "^8.0.1"
 fastapi-views = { git = "https://github.com/performancemedia/fastapi-views", rev = "4f1119232eed75f6fe288b571444f99eec4d54a2" }
+celery = "^5.3.6"
+pika = "^1.3.2"
+python-dotenv = "^1.0.1"
+we-worker = {path = "../we-worker", develop = true}
 
 [tool.poetry.group.dev.dependencies]
 uvicorn = "^0.23.2"
 ruff = "^0.1.1"
 black = "^23.10.0"
 ipython = "^8.16.1"
+
+
+[tool.poetry.group.test.dependencies]
+pytest = "^8.1.1"
+pytest-cov = "^4.1.0"
+pytest-env = "^1.1.3"
+pytest-asyncio = "^0.23.5.post1"
+mock = "^5.1.0"
 
 [tool.poetry.scripts]
 gde = 'gde.cli:main'
@@ -36,3 +48,18 @@ line-length = 100
 [tool.ruff]
 line-length = 100
 src = ["gde"]
+
+[tool.pytest.ini_options]
+minversion = "8.0"
+addopts = "--cov=gde --cov-fail-under=50"
+testpaths = [
+    "tests",
+]
+
+filterwarnings = [
+    "ignore::DeprecationWarning",
+]
+
+env = [
+    "GDE_TESTING=true"
+]

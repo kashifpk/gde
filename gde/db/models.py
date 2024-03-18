@@ -85,14 +85,20 @@ class NodeType(Collection):
             self.fields = []
 
             for fname, finfo in json_schema["properties"].items():
+
                 is_field_required = fname in json_schema.get("required", [])
                 ftype = None
                 if "type" in finfo:
                     ftype = finfo["type"]
                 elif "oneOf" in finfo:
-                    ftype = finfo["oneOf"][0]["type"]
+                    for x in finfo["oneOf"]:
+                        if "type" in x:
+                            ftype = x["type"]
+
                 elif "anyOf" in finfo:
-                    ftype = finfo["anyOf"][0]["type"]
+                    for x in finfo["anyOf"]:
+                        if "type" in x:
+                            ftype = x["type"]
 
                 choices = None
                 if hasattr(schema, "_schema_extra"):
@@ -130,12 +136,12 @@ class UserGraph(Collection):
     layouts: dict | None = None
 
 
-class NodeMeta:
-    _meta: NodeMetaInformation | None = None
+class NodeMetaMixin(BaseModel):
+    meta_: NodeMetaInformation | None = Field(None, alias="_meta")
     user_graph: str
 
 
-class Node(Collection, NodeMeta):
+class Node(Collection, NodeMetaMixin):
     "Nodes for general purpose graph data storage"
 
     __collection__ = "nodes"
@@ -143,14 +149,19 @@ class Node(Collection, NodeMeta):
     model_config = ConfigDict(extra="allow")
 
     key_: str = Field(..., alias="_key")  # user supplied key prefixed by user graph name
+    meta_: NodeMetaInformation | None = Field(None, alias="_meta")
+    user_graph: str
 
 
-class Link(Relation, NodeMeta):
+class Link(Relation, NodeMetaMixin):
     "Linkages to nodes for generaal purpose graphs"
 
     __collection__ = "links"
 
     model_config = ConfigDict(extra="allow")
+
+    meta_: NodeMetaInformation | None = Field(None, alias="_meta")
+    user_graph: str
 
 
 class GeneralGraph(Graph):

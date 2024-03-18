@@ -62,6 +62,7 @@
 }
 
 .side-label {
+  display: inline-block;
   width: 20%;
 }
 

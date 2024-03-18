@@ -6,6 +6,16 @@ from pydantic import BaseModel, computed_field, ConfigDict, Field
 from slugify import slugify
 
 
+class DBFieldsMixin(BaseModel):
+    key_: str = Field(None, alias="_key")
+    rev_: str | None = Field(None, alias="_rev")
+
+
+class DBRelationFieldsMixin(DBFieldsMixin):
+    from_: str | None = Field(None, alias="_from")
+    to_: str | None = Field(None, alias="_to")
+
+
 class GraphSchema(BaseModel):
 
     graph_name: str

@@ -1,13 +1,13 @@
 <style>
 .graph {
   border: 1px solid #837f7f;
-  height: 90vh;
+  height: 92vh;
 
 }
 
 #graph-div {
   width: 98%;
-  margin-top: 7vh;
+  margin-top: 5vh;
 
 }
 
@@ -21,7 +21,8 @@
 }
 
 .status {
-  border-top: 2px solid #1b1b1b;
+  /* border-top: 2px solid #1b1b1b; */
+  color:azure
 }
 
 .face-circle,
@@ -38,7 +39,7 @@ by the background circle. */
 
 <template>
   <v-layout>
-    <v-app-bar>
+    <v-app-bar density="compact">
       <template v-slot:prepend>
 
         <v-app-bar-nav-icon :icon="mdiGraph"></v-app-bar-nav-icon>
@@ -47,7 +48,7 @@ by the background circle. */
         <v-btn class="ms-2" title="Load graph" :icon="mdiBookOpenBlankVariantOutline" @click="loadGraph()"></v-btn>
         <v-btn class="ms-2" title="Save graph" :icon="mdiContentSave" @click="saveGraph()"></v-btn>
 
-        <Field v-model="graphName" label="Graph" no-separate-label />
+        <Field v-model="graphName" class="mt-2" label="Graph" no-separate-label />
 
         <v-btn class="ms-2" :icon="mdiOpenInNew" title="Open node/edge detail view window"
           @click="openDetailWindow()"></v-btn>
@@ -129,7 +130,7 @@ by the background circle. */
       @save="nodeEditorUpdated()" />
   </v-dialog>
 
-  <div class="text-center status" :class="{ 'text-danger': hasError }" style="height: 2vh;">
+  <div class="text-center status" :class="{ 'text-danger': hasError }" style="height: 3vh;">
     {{ statusMessage }}
   </div>
 </template>
