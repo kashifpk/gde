@@ -44,7 +44,6 @@ class WorkflowManager:
         self.current_node = None
         self.last_response = None
         self.st = SchemaTranslator()
-        self.user_graph = None
 
     def make_context(self, task: TaskGraphInstance | Task) -> dict:
         config = self.get_task_config(task)
@@ -115,7 +114,6 @@ class WorkflowManager:
         pass
 
     def run_task_graph_instance(self, tgi: TaskGraphInstance):
-        self.user_graph = tgi.user_graph
         es = self.init_graph(tgi)
         self.log.info(f"Initialized {es.graph_name} ({es.key_})")
 
@@ -145,8 +143,6 @@ class WorkflowManager:
             output={},
             context=context,
             config=context["config"],
-            # node related fields
-            user_graph=task.user_graph,
         )
 
         node_obj: Node = self.st.schema_to_model(es)
@@ -216,8 +212,9 @@ class WorkflowManager:
                 self.db.update(self.st.schema_to_model(execution))
 
         else:
-            self.load_context(start_node=execution.start_node)
             start_node_key = execution.start_execution_id
+            self.load_context(execution_id=start_node_key)
+
 
         graph = GeneralGraph(connection=self.db)
         step_node = self.st.schema_to_model(step)
@@ -252,7 +249,7 @@ class WorkflowManager:
         if not next_executions:
             # See if all leaf steps for the task graph have completed and mark the
             # graph as finished.
-            self.log.info(f"Step {step_node._key} has no transitions to next steps.")
+            self.log.info(f"Step {step_node.key_} has no transitions to next steps.")
 
             if self.task_graph_completed(start_node_key):
                 es: ExecutionStart = self.st.model_to_schema(
@@ -262,16 +259,20 @@ class WorkflowManager:
                 es.state = "finished"
                 es.finished_timestamp = datetime.now()
 
+                task_graph = self.st.model_to_schema(
+                    self.db.query(Node).by_key(es.graph_name), GraphInfo
+                )
                 # Set output if present
-                if es.task_graph.output:
+                if task_graph.output:
                     self.log.info(f"Setting graph result for graph {es.graph_name}.")
                     output = {}
-                    for k, v in es.task_graph.output.items():
+                    for k, v in task_graph.output.items():
                         try:
                             t_expr = translate_expr(v, self.context)
-                            result = code_exec(t_expr)
+                            output[k] = t_expr
 
-                            output[k] = result
+                            # result = code_exec(t_expr)
+                            # output[k] = result
                         except Exception as exp:
                             self.log.error(
                                 f"Error parsing output expression {k}\n{exp.__class__.__name__}: {str(exp)}"
@@ -282,7 +283,7 @@ class WorkflowManager:
 
                 es_node: Node = self.st.schema_to_model(es)
                 self.db.update(es_node)
-                self.log.info(f"Task graph {es.graph_name} ({es._id}) has completed!")
+                self.log.info(f"Task graph {es.graph_name} ({es_node.id_}) has completed!")
 
                 # See if this is a subgraph and run next steps
                 es_node._relations = {}
@@ -340,10 +341,9 @@ class WorkflowManager:
         e.state = "running"
         self.db.update(self.st.schema_to_model(e))
 
-        ex_dict = e.model_dump(by_alias=True)
         if e.executor == "plugin":
             pe = PluginExecutor(wm=self)
-            r = pe.execute(ex_dict)
+            r = pe.execute(e)
             self.execution_finished(e, r)
 
         else:
@@ -353,18 +353,17 @@ class WorkflowManager:
                 )
                 context = start_node.context
                 executor = executors_map[e.executor](context=context)
-                r = executor.execute(ex_dict)
+                r = executor.execute(e)
                 self.execution_finished(e, r)
 
             else:
-                self.log.info(f"Sending task for execution: {ex_dict}")
+                self.log.info(f"Sending task for execution: {e}")
                 # TODO: Update this after setting up celery properly.
                 # weapp.celery_app.send_task("we.worker", [ex_dict])
 
     def execution_finished(self, execution: Execution, response: ExecutionResponseSchema) -> None:
         """Called by executors to indicate that execution has finished running."""
         self.log.debug(f"Execution finished for {execution.graph_step_name} ({execution.key_})")
-        self.user_graph = execution.user_graph
 
         if response.status == "success":
             self.mark_execution_successful(execution, response.data)

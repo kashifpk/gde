@@ -50,7 +50,7 @@ class Transition(DBRelationFieldsMixin, NodeMetaMixin):
     condition: str | None = None
 
 
-class TaskGraphInstance(BaseModel):
+class TaskGraphInstance(DBFieldsMixin, NodeMetaMixin):
     """
     A record for graph execution request.
 
@@ -73,7 +73,7 @@ class TaskGraphInstance(BaseModel):
     # task_graph = relationship(GraphInfo, "task_graph_name", cache=False)
 
 
-class ExecutionStart(BaseModel):
+class ExecutionStart(DBFieldsMixin, NodeMetaMixin):
 
     model_config = ConfigDict(extra="allow")
     _node_type: str = 'we-execution-start'
@@ -94,15 +94,15 @@ class ExecutionStart(BaseModel):
     # task_graph = relationship(GraphInfo, "graph_name", cache=False)
 
 
-class Execution(WorkerExecution):
+class Execution(WorkerExecution, DBFieldsMixin, NodeMetaMixin):
     _node_type: str = 'we-execution'
 
 
-class Next(BaseModel):
+class Next(DBRelationFieldsMixin, NodeMetaMixin):
 
     model_config = ConfigDict(extra="allow")
     _node_type: str = 'we-next'
 
-    key_: str = Field(..., alias="_key")  # graph name
+    key_: str = Field(None, alias="_key")
     condition: str | None = None
     label: str | None = None

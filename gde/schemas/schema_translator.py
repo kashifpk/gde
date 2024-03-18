@@ -70,6 +70,10 @@ class SchemaTranslator:
             if k in data and data.get(k, None) is None:
                 del data[k]
 
+        if data.get('_meta', None) is None:
+            data['_meta'] = {}
+
+        data['_meta']['node_type'] = schema_obj.__class__._node_type.default
         model_obj = model_cls(**data)
 
         return model_obj

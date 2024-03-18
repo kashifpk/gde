@@ -37,7 +37,6 @@ def run_task_graph(task_id):
 
     settings = get_settings()
 
-    breakpoint()
     bc = BrokerConnection(settings.broker_url)
     log.info("Broker object created")
     bc.channel.exchange_declare(

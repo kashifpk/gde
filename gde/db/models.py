@@ -138,7 +138,7 @@ class UserGraph(Collection):
 
 class NodeMetaMixin(BaseModel):
     meta_: NodeMetaInformation | None = Field(None, alias="_meta")
-    user_graph: str
+    user_graph: str | None = None
 
 
 class Node(Collection, NodeMetaMixin):
@@ -148,9 +148,7 @@ class Node(Collection, NodeMetaMixin):
 
     model_config = ConfigDict(extra="allow")
 
-    key_: str = Field(..., alias="_key")  # user supplied key prefixed by user graph name
-    meta_: NodeMetaInformation | None = Field(None, alias="_meta")
-    user_graph: str
+    key_: str = Field(None, alias="_key")  # user supplied key prefixed by user graph name
 
 
 class Link(Relation, NodeMetaMixin):
@@ -159,9 +157,7 @@ class Link(Relation, NodeMetaMixin):
     __collection__ = "links"
 
     model_config = ConfigDict(extra="allow")
-
-    meta_: NodeMetaInformation | None = Field(None, alias="_meta")
-    user_graph: str
+    key_: str = Field(None, alias="_key")
 
 
 class GeneralGraph(Graph):
