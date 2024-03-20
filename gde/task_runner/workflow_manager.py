@@ -10,6 +10,7 @@ from we_worker.executors import executors_map
 from we_worker.schemas import ExecutionResponseSchema
 from we_worker.utils import code_exec
 
+from ..celery import celery_app
 from ..db.models import Node, Link, GeneralGraph
 from ..schemas.schema_translator import SchemaTranslator
 from ..schemas.we import (
@@ -25,6 +26,7 @@ from ..schemas.we import (
 from ..utils.dict_object import to_object
 from .plugin_executor import PluginExecutor
 from .lookup import translate_expr
+
 
 
 class WorkflowManager:
@@ -269,10 +271,10 @@ class WorkflowManager:
                     for k, v in task_graph.output.items():
                         try:
                             t_expr = translate_expr(v, self.context)
-                            output[k] = t_expr
+                            # output[k] = t_expr
 
-                            # result = code_exec(t_expr)
-                            # output[k] = result
+                            result = code_exec(t_expr, d_locals={'ctx': self.context})
+                            output[k] = result
                         except Exception as exp:
                             self.log.error(
                                 f"Error parsing output expression {k}\n{exp.__class__.__name__}: {str(exp)}"
@@ -358,8 +360,7 @@ class WorkflowManager:
 
             else:
                 self.log.info(f"Sending task for execution: {e}")
-                # TODO: Update this after setting up celery properly.
-                # weapp.celery_app.send_task("we.worker", [ex_dict])
+                celery_app.send_task("we_worker.run_worker", (e.model_dump(by_alias=True, mode="json"),))
 
     def execution_finished(self, execution: Execution, response: ExecutionResponseSchema) -> None:
         """Called by executors to indicate that execution has finished running."""

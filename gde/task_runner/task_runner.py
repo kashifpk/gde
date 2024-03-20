@@ -69,10 +69,14 @@ class TaskRunner:
             }
         """
 
-        request: dict = json.loads(body)
-        self.log.debug(request)
+        try:
+            request: dict = json.loads(body)
+            self.log.debug(request)
 
-        task_id = request["task_id"]
+            task_id = request["task_id"]
+        except Exception:  # ignore unknow requests
+            ch.basic_ack(delivery_tag=method.delivery_tag)
+            return
 
         tgi: TaskGraphInstance = self.st.model_to_schema(
             self.db.query(Node).by_key(task_id), TaskGraphInstance
@@ -110,7 +114,7 @@ class TaskRunner:
         self.channel.basic_qos(prefetch_count=1)
 
         self.channel.queue_declare(self.settings.task_requests_queue, exclusive=False, durable=True, auto_delete=False)
-        self.channel.queue_declare(self.settings.task_requests_queue, exclusive=False, durable=True, auto_delete=False)
+        self.channel.queue_declare(self.settings.task_results_queue, exclusive=False, durable=True, auto_delete=False)
 
         self.channel.queue_bind(
             exchange=self.settings.exchange,
@@ -145,7 +149,7 @@ class TaskRunner:
             )
 
             self.channel.basic_consume(
-                queue=self.settings.task_requests_queue,
+                queue=self.settings.task_results_queue,
                 on_message_callback=self.handle_result,
                 auto_ack=False,
             )

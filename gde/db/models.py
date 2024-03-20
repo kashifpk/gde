@@ -82,9 +82,12 @@ class NodeType(Collection):
         if self.fields_schema:
             schema = import_module(f"gde.schemas.{self.fields_schema}")
             json_schema = schema.model_json_schema(by_alias=True)
+            fields_to_ignore = ['_meta', '_key', '_rev', '_from', '_to', 'user_graph']
             self.fields = []
 
             for fname, finfo in json_schema["properties"].items():
+                if fname in fields_to_ignore:
+                    continue
 
                 is_field_required = fname in json_schema.get("required", [])
                 ftype = None
