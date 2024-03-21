@@ -54,6 +54,7 @@
   - [ ] We will still have the general node and link collections for quick graphs
   - [ ] Node types would have corresponding collections in the DB
   - [ ] Extra config about node types will be stored in the node_types table.
+- [ ] Figure out how to handle node _meta info
 
 - [ ] User graphs to be replaced by layouts that just store what nodes/edges were displayed and their positions.
 - [ ] GDE would use generic AQL based traversal of data (without using graph) so all linked data can be displayed without having to update the graph definition for new collections
