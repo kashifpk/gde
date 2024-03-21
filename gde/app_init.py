@@ -7,7 +7,7 @@ This is used by both api and non api processes like celery tasks, cli commands e
 # from .singletons import sh
 # from .apps import get_app_globals
 from rich import traceback
-from .logging import configure_logging
+from .log_config import configure_logging
 
 
 # def app_globals_init():

@@ -1,3 +1,4 @@
+import logging
 from logging.config import dictConfig
 
 from dotenv import dotenv_values
