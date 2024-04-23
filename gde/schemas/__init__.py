@@ -46,10 +46,25 @@ class NodeMetaInformation(BaseModel):
 class NodeResponseSchema(BaseModel):
     model_config = ConfigDict(extra="allow")
 
-    key_: str = Field(..., alias="_key")
-    meta_: NodeMetaInformation = Field(..., alias="_meta")
-    extra_info: dict = {}
+    id_: str = Field(..., alias="_id")
+    # key_: str = Field(..., alias="_key")
+
+    # meta_: NodeMetaInformation = Field(..., alias="_meta")
+    # extra_info: dict = {}
     links_: list | None = Field([], alias="_links")
+
+class NodeRequestSchema(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    id_: str = Field(..., alias="_id")
+
+    @property
+    def _collection(self) -> str:
+        return self.id_.split("/", 2)[0]
+
+    @property
+    def _key(self) -> str:
+        return self.id_.split("/", 2)[1]
 
 
 class LinkSchema(BaseModel):

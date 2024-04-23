@@ -7,6 +7,10 @@ body {
   background-color: rgb(38, 34, 34);
 }
 
+.text-error {
+  color: red;
+}
+
 .gde-field {
   position: relative;
   padding: 5px 10px;

@@ -1,7 +1,8 @@
 import logging
 
-from fastapi import Depends, Request, HTTPException, status
+from fastapi import Depends, Request, HTTPException, status, Response
 from fastapi_views import ViewRouter
+from arango.exceptions import DocumentGetError
 from arango_orm import Database
 from arango_orm.exceptions import DocumentNotFoundError
 
@@ -13,9 +14,10 @@ from .utils.inferring_router import InferringRouter
 from .utils.crud import CRUDAPIBase
 from .utils.node_manager import NodeManager
 from .db import get_db
-from .db.models import GeneralGraph, UserGraph, Node, Link, NodeType
+from .db.gde_models import UserGraph, NodeType, CollectionConfig
+from .db.general_models import GeneralGraph, Node, Link
 
-from .schemas import GraphSchema, NodeResponseSchema
+from .schemas import GraphSchema, NodeResponseSchema, NodeRequestSchema
 
 log = logging.getLogger(__name__)
 
@@ -100,6 +102,30 @@ class UserGraphAPI:
 
 
 @cbv(router)
+class InfoAPI:
+    "Database information API"
+
+    request: Request
+    db: Database = Depends(get_db)
+    BASE_PATH = API_BASE + "info"
+
+    @router.get(BASE_PATH + "/collections")
+    def get_collections(self) -> list[str]:
+        node_manager = NodeManager(self.db)
+        return node_manager.collections_map.keys()
+
+    @router.get(BASE_PATH + "/vertices")
+    def get_vertices(self) -> list[str]:
+        node_manager = NodeManager(self.db)
+        return node_manager.vertex_collections
+
+    @router.get(BASE_PATH + "/edges")
+    def get_edges(self) -> list[str]:
+        node_manager = NodeManager(self.db)
+        return node_manager.edge_collections
+
+
+@cbv(router)
 class ItemsAPI:
     """Class based API for managing and querying items (nodes/edges)."""
 
@@ -109,28 +135,45 @@ class ItemsAPI:
 
     ITEMS_API_PATH = API_BASE + "items"
 
-    @router.get(ITEMS_API_PATH + "/{item_key}")
-    def get_item(self, item_key: str) -> NodeResponseSchema:
-
-        item: Node = self.db.query(Node).by_key(item_key)
-        if item is None:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Item not found")
-
-
-        general_graph = GeneralGraph(connection=self.db)
-        general_graph.expand(item)
+    @router.get(ITEMS_API_PATH + "/{collection}/{item_key}")
+    def get_item(self, collection: str, item_key: str) -> NodeResponseSchema:
         node_manager = NodeManager(self.db)
-        n_dict = node_manager.post_process(item)
+        item_dict = node_manager.get_item(collection + '/' + item_key)
+        if item_dict is None:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Item not found")
+
+        return NodeResponseSchema(**item_dict)
+
+    @router.post(ITEMS_API_PATH, status_code=status.HTTP_201_CREATED)
+    def add_item(self, item: NodeRequestSchema) -> NodeResponseSchema:
+        node_manager = NodeManager(self.db)
+        item_dict = node_manager.add_item(item)
+        return NodeResponseSchema(**item_dict)
+
+    @router.put(ITEMS_API_PATH)
+    def update_item(self, item: NodeRequestSchema) -> NodeResponseSchema:
+        node_manager = NodeManager(self.db)
+        item_dict = node_manager.update_item(item)
+        return NodeResponseSchema(**item_dict)
+
+    @router.delete(ITEMS_API_PATH + "/{collection}/{item_key}", status_code=status.HTTP_204_NO_CONTENT)
+    def delete_item(self, collection: str, item_key: str):
+        node_manager = NodeManager(self.db)
+        node_manager.delete_item(collection + '/' + item_key)
+
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-        # link_recs: list[Link] = self.db.query(Link).filter_by(user_graph=ug._key).all()
-        # edges = {}
-        # for l_rec in link_recs:
-        #     edges[l_rec._key] = node_manager.post_process(l_rec)
 
-        # ret = GraphSchema(graph_name=ug.name, layouts=ug.layouts, nodes=nodes, edges=edges)
 
-        return NodeResponseSchema(**n_dict)
+class CollectionsConfigAPI(CRUDAPIBase):
+    response_schema = CollectionConfig
+    MODEL = CollectionConfig
+    log = logging.getLogger("CollectionsConfigAPI")
+
+
+collections_config_api_router = ViewRouter(prefix="/api/collections-config")
+collections_config_api_router.register_view(CollectionsConfigAPI)
 
 
 class NodeTypesAPI(CRUDAPIBase):

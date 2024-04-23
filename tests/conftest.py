@@ -3,26 +3,23 @@ import os
 import pytest
 
 from gde.db import get_db
-from gde.db.models import GeneralGraph, Setting, UserGraph, NodeType
+from gde.db.gde_models import Setting, UserGraph, NodeType, CollectionConfig
+from gde.db.general_models import GeneralGraph
+
 
 @pytest.fixture(scope="session", autouse=True)
 def tests_init():
     """This only gets executed once."""
 
     print("tests_init fixture called.")
-    old_environment = os.environ.get("ENVIRONMENT", None)
-    os.environ["ENVIRONMENT"] = "testing"
+    assert os.environ.get("ENVIRONMENT", None) == "testing"
 
     db = get_db()
 
+    db.drop_all([Setting, UserGraph, NodeType, CollectionConfig, GeneralGraph])
     # deliberately not dropping after `yield` so after tests run the tables and
     # data from last test run remains in test db for inspection
-    db.create_all([GeneralGraph, Setting, UserGraph, NodeType])
+    db.create_all([Setting, UserGraph, NodeType, CollectionConfig, GeneralGraph])
     print("Graphs and collections created!")
 
     yield None
-
-    if old_environment is None:
-        del os.environ["ENVIRONMENT"]
-    else:
-        os.environ["ENVIRONMENT"] = old_environment

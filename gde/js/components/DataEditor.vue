@@ -5,11 +5,11 @@
 </style>
 
 <template>
-  <v-container v-if="props.fields.length > 0">
-    <v-row v-for="field in fields">
+  <v-container fluid v-if="props.fields.length > 0">
+    <v-row no-gutters v-for="field in fields">
+      <v-col cols="2">{{ field.label || field.name }}</v-col>
       <v-col>
         <Field
-          :label="field.label || field.name"
           :content-type="fieldsByKey[field.name].content_type"
           v-model="fieldsData[field.name]"
           @update:model-value="updateModelValue(field.name)"
@@ -53,7 +53,7 @@
       if (newValue.length > 0) {
         for(const field of props.fields) {
 
-          console.log(field)
+          // console.log(field)
 
           if (field.data_type == "object") {
             fieldsData.value[field.name] = JSON.stringify(props.modelValue[field.name], null, 2)
@@ -67,7 +67,7 @@
           fieldsByKey[field.name] = newField
 
           if (props.modelValue[field.name] == undefined) {
-            console.log(field.name, "is undefined")
+            // console.log(field.name, "is undefined")
             props.modelValue[field.name] = ""
             if (fieldsByKey[field.name].content_type == "json"){
               if (field.data_type == "object")
@@ -81,7 +81,7 @@
 
         }
 
-        console.log("Fields By Key", fieldsByKey)
+        // console.log("Fields By Key", fieldsByKey)
       }
     },
     { deep: true }
@@ -92,22 +92,22 @@
   })
 
   const updateModelValue = (fieldName: string) => {
-    console.log("In updateModelValue.")
-    console.log(" Fields length: ", props.fields.length)
+    // console.log("In updateModelValue.")
+    // console.log(" Fields length: ", props.fields.length)
 
     if (props.fields.length > 0) {
       let newValue = fieldsData.value[fieldName]
       if (fieldsByKey[fieldName]?.data_type == 'object') {
         try {
           newValue = JSON.parse(newValue)
-          console.log("Emitting after string to object conversion", newValue)
+          // console.log("Emitting after string to object conversion", newValue)
           emit('update:modelValue', { ...props.modelValue, [fieldName]: newValue })
         } catch (error) {
 
           //console.log(error)
         }
       }else{
-        console.log("Emitting without modification", newValue)
+        // console.log("Emitting without modification", newValue)
         emit('update:modelValue', { ...props.modelValue, [fieldName]: newValue })
       }
 

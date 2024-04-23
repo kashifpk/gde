@@ -33,7 +33,8 @@
       window.addEventListener("message", showDetail, false)
     } else {
       // opened directly so fetch item data via API
-      let url = import.meta.env.VITE_API_BASE_URL + '/items/' + itemKey.value;
+      // TODO: Later support fetching items other than nodes (like edges, tasks, executions etc)
+      let url = import.meta.env.VITE_API_BASE_URL + '/items/nodes/' + itemKey.value;
 
       // get data from url and set it as itemData using async-await syntax
       const response = await axios.get(url);

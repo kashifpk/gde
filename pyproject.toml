@@ -17,6 +17,8 @@ rich = "^13.6.0"
 python-slugify = "^8.0.1"
 fastapi-views = { git = "https://github.com/performancemedia/fastapi-views", rev = "4f1119232eed75f6fe288b571444f99eec4d54a2" }
 python-dotenv = "^1.0.1"
+we = {path = "../we", develop = true}
+httpx = "^0.27.0"
 
 [tool.poetry.group.dev.dependencies]
 uvicorn = "^0.23.2"
@@ -58,5 +60,5 @@ filterwarnings = [
 ]
 
 env = [
-    "GDE_TESTING=true"
+    "ENVIRONMENT=testing"
 ]

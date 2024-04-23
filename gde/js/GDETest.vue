@@ -81,7 +81,7 @@
   })
 
   const nodes = {
-    node1: { name: "N1", icon: "&#xe320" /* Laptop Mac */ },
+    node1: { name: "N1", icon: "person" /* Laptop Mac */ },
     node2: { name: "N2", icon: "&#xe328" /* Router */ },
     node3: { name: "N3", icon: "&#xe331" /* Tablet Mac */ },
     node4: { name: "N4", icon: "&#xe2bd" /* Cloud */ },

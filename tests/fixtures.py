@@ -5,98 +5,78 @@ from pydantic import BaseModel, Field
 from arango_orm import Collection, Relation
 
 from gde.db import get_db
-from gde.db.models import NodeType, Node, Link, NodeMetaInformation, GeneralGraph
-from gde.schemas.we import GraphInfo, Task, Transition, ExecutionStart, Execution, Next
+from gde.db.gde_models import CollectionConfig, NodeType
+from gde.db.general_models import GeneralGraph, Node, Link
 
 
-gi_dict = dict(_key="tg-gi", user_graph="test", name="Test graph")
-t1_dict = dict(
-    _key="tg-t1",
-    user_graph="test",
-    name="Task 1",
-    executor="python",
-    call="print('hello')",
-    execute_async=True,
-)
-t2_dict = dict(
-    _key="tg-t2",
-    user_graph="test",
-    name="Task 2",
-    executor="python",
-    call="print('Good bye')",
-    execute_async=False,
-)
-l1_dict = dict(
-    _key="tg-tr1",
-    label="to first step",
-    user_graph="test",
-)
-l2_dict = dict(
-    _key="tg-tr2",
-    label="to second step",
-    user_graph="test",
-)
-
-
-@pytest.fixture()
-def we_test_schemas() -> Generator[tuple[GraphInfo, Task, Task, Transition, Transition], Any, None]:
-    gi = GraphInfo(**gi_dict)
-    t1 = Task(**t1_dict)
-    t2 = Task(**t2_dict)
-    l1 = Transition(**l1_dict)
-    l2 = Transition(**l2_dict)
-
-    objs_tuple: tuple[GraphInfo, Task, Task, Transition, Transition] = (gi, t1, t2, l1, l2)
-
-    yield objs_tuple
-
-
-@pytest.fixture()
-def we_test_graph() -> Generator[tuple[Node, Node, Node, Link, Link], Any, None]:
+@pytest.fixture
+def sample_node_type() -> Generator[NodeType, Any, None]:
     db: Database = get_db()
-    graph = GeneralGraph(connection=db)
+    node_type = NodeType(
+        _key="test_node_type",
+        label_field="name",
+        default_display_type="color",
+        default_display_value="red",
+        is_edge=False,
+        allows_extra_fields=False,
+    )
+    db.add(node_type)
 
-    gi = Node(_meta=NodeMetaInformation(node_type=GraphInfo._node_type.default), **gi_dict)
-    t1 = Node(_meta=NodeMetaInformation(node_type=Task._node_type.default), **t1_dict,)
-    t2 = Node(_meta=NodeMetaInformation(node_type=Task._node_type.default), **t2_dict)
-    l1 = Link(_meta=NodeMetaInformation(node_type=Transition._node_type.default), **l1_dict)
-    l2 = Link(_meta=NodeMetaInformation(node_type=Transition._node_type.default), **l2_dict)
+    yield node_type
 
-    graph.relation(gi, l1, t1)
-    graph.relation(t1, l2, t2)
-
-    objs_tuple: tuple[Node, Node, Node, Link, Link] = (gi, t1, t2, l1, l2)
-    for d_obj in objs_tuple:
-        db.add(d_obj, if_present="ignore")
-
-    yield objs_tuple
-
-    for d_obj in objs_tuple:
-        db.delete(d_obj)
+    db.delete(node_type)
 
 
-# @pytest.fixture()
-# def test_graph():
-#     gi = GraphInfo(
-#         name="Test graph",
-#         input={"test_key": "test_value"}
-#     )
+@pytest.fixture
+def sample_collection_config() -> Generator[CollectionConfig, Any, None]:
+    db: Database = get_db()
+    collection_config = CollectionConfig(
+        _key=NodeType.__collection__,
+        default_display_type="color",
+        default_display_value="green",
+        is_edge=False,
+        allows_extra_fields=False,
+        fields_schema="gde.db.gde_models.NodeType",
+    )
+    db.add(collection_config)
 
-#     t1 = Task(
-#         name="Task 1",
-#         executor='python',
-#         call="print('hello')",
-#         execute_async=True
-#     )
+    yield collection_config
 
-#     t2 = Task(
-#         name="Task 2",
-#         executor='python',
-#         call="print('Good bye')",
-#         execute_async=True
-#     )
+    db.delete(collection_config)
 
-#     tr1 = Transition(_key="tr1", _from=gi, _to=t1)
-#     tr2 = Transition(_key="tr2", _from=t1, _to=t2)
 
-#     yield (gi, t1, t2, tr1, tr2)
+@pytest.fixture
+def sample_node() -> Generator[Node, Any, None]:
+    db: Database = get_db()
+    node = Node(_key="sample_node", name="sample_node", usage="for testing")
+    db.add(node)
+
+    yield node
+
+    db.delete(node)
+
+
+@pytest.fixture
+def collection_without_schema():
+    "Creates a collection in the DB without any mode or schema associated with it."
+    db: Database = get_db()
+
+    col = db._db.create_collection(
+        name="non_orm_collection",
+    )
+
+    yield col
+
+    db._db.delete_collection(col.name)
+
+
+@pytest.fixture
+def sample_non_orm_document(collection_without_schema):# -> Generator[Any | dict, Any, None]:# -> Generator[Any | dict, Any, None]:# -> Generator[Any | dict, Any, None]:# -> Generator[Any | dict, Any, None]:
+    db: Database = get_db()
+
+    data = {"_id": collection_without_schema.name + "/non-orm-doc", "foo": "bar"}
+    doc_meta:dict = db._db.insert_document(collection_without_schema.name, data)
+
+    yield doc_meta
+
+    db._db.delete_document(doc_meta["_id"])

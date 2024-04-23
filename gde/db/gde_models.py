@@ -1,15 +1,20 @@
-from typing import Any, Literal
+import logging
+from typing import Any
 
-from pydantic import Field, ConfigDict, BaseModel, validator
-from arango_orm import Collection, Relation, Graph, GraphConnection
+from pydantic import Field, ConfigDict, BaseModel
+from arango_orm import Collection
 
 from . import get_db
-from ..schemas import NodeMetaInformation
+
 from ..utils.import_utils import import_module
+from ..utils.json_schema_generator import TolerantGenerateJsonSchema
+
+
+log = logging.getLogger(__name__)
 
 
 class Setting(Collection):
-    __collection__ = "settings"
+    __collection__ = "gde_settings"
 
     key_: str = Field(..., alias="_key")
     value: Any
@@ -35,9 +40,17 @@ class FieldSpecification(BaseModel):
     choices: list | None = None  # Possible acceptable values for the field
 
 
-class NodeType(Collection):
+class ConfigCommonFields(BaseModel):
+    label_field: str | None = None
+    default_display_type: str | None = None
+    default_display_value: str | None = None
+    is_edge: bool = False
+    allow_extra_fields: bool = True
+
+
+class CollectionConfig(Collection, ConfigCommonFields):
     """
-    Node types configuration.
+    Collection configuration.
 
     - label: Display label, if not present then key_ is used
     - display: Node/edge display style. Format is 'type:value'.
@@ -46,25 +59,12 @@ class NodeType(Collection):
 
     """
 
-    __collection__ = "node_types"
+    __collection__ = "gde_collections_config"
 
     model_config = ConfigDict(extra="allow")
 
-    key_: str = Field(..., alias="_key")  # Node type name/key
-
-    label_field: str | None = None
-    default_display_type: str | None = None
-    default_display_value: str | None = None
-    display_fields_priority: list[str] = ["photo", "icon", "color"]
-    is_edge: bool = False
-    fields: list[FieldSpecification] | None = None
+    key_: str = Field(..., alias="_key")  # Collection name
     fields_schema: str | None = None  # example we.GraphInfo (would import gde.schemas.we.GraphInfo)
-
-    @validator("fields_schema")
-    def fields_or_schema_must_be_present(cls, v, values):
-        if v is None and values.get("fields") is None:
-            raise ValueError("Either fields_schema or fields must be present")
-        return v
 
     def model_dump(
         self,
@@ -80,9 +80,11 @@ class NodeType(Collection):
         warnings: bool = True,
     ) -> dict[str, Any]:
         if self.fields_schema:
-            schema = import_module(f"gde.schemas.{self.fields_schema}")
-            json_schema = schema.model_json_schema(by_alias=True)
-            fields_to_ignore = ['_meta', '_key', '_rev', '_from', '_to', 'user_graph']
+            schema = import_module(self.fields_schema)
+            json_schema = schema.model_json_schema(
+                by_alias=True, mode="serialization", schema_generator=TolerantGenerateJsonSchema
+            )
+            fields_to_ignore = ["_meta", "_key", "_rev", "_from", "_to", "user_graph"]
             self.fields = []
 
             for fname, finfo in json_schema["properties"].items():
@@ -91,18 +93,23 @@ class NodeType(Collection):
 
                 is_field_required = fname in json_schema.get("required", [])
                 ftype = None
+
                 if "type" in finfo:
                     ftype = finfo["type"]
                 elif "oneOf" in finfo:
                     for x in finfo["oneOf"]:
                         if "type" in x:
                             ftype = x["type"]
+                            break
 
                 elif "anyOf" in finfo:
                     for x in finfo["anyOf"]:
                         if "type" in x:
                             ftype = x["type"]
+                            break
 
+                if ftype is None:  # skip special fields in json schema like $ref
+                    continue
                 choices = None
                 if hasattr(schema, "_schema_extra"):
                     choices = schema._schema_extra.default.get(fname, {}).get("choices")
@@ -126,10 +133,30 @@ class NodeType(Collection):
         )
 
 
+class NodeType(Collection, ConfigCommonFields):
+    """
+    Node types configuration.
+
+    - label: Display label, if not present then key_ is used
+    - display: Node/edge display style. Format is 'type:value'.
+      Type can be color, icon or image. Example 'color:#ff00ff', 'icon:fas fa-circle'
+    - is_edge: Whether this data is for a node or an edge.
+
+    """
+
+    __collection__ = "gde_node_types"
+
+    model_config = ConfigDict(extra="allow")
+
+    key_: str = Field(..., alias="_key")  # Node type name/key
+
+    fields: list[FieldSpecification] | None = None
+
+
 class UserGraph(Collection):
     "Information about graphs created by user"
 
-    __collection__ = "user_graphs"
+    __collection__ = "gde_user_graphs"
 
     model_config = ConfigDict(extra="allow")
 
@@ -139,31 +166,14 @@ class UserGraph(Collection):
     layouts: dict | None = None
 
 
-class NodeMetaMixin(BaseModel):
-    meta_: NodeMetaInformation | None = Field(None, alias="_meta")
-    user_graph: str | None = None
+class Layout(Collection):
+    "Graph display information related to set of nodes."
 
-
-class Node(Collection, NodeMetaMixin):
-    "Nodes for general purpose graph data storage"
-
-    __collection__ = "nodes"
+    __collection__ = "gde_layouts"
 
     model_config = ConfigDict(extra="allow")
 
-    key_: str = Field(None, alias="_key")  # user supplied key prefixed by user graph name
-
-
-class Link(Relation, NodeMetaMixin):
-    "Linkages to nodes for generaal purpose graphs"
-
-    __collection__ = "links"
-
-    model_config = ConfigDict(extra="allow")
-    key_: str = Field(None, alias="_key")
-
-
-class GeneralGraph(Graph):
-    __graph__ = "general_graph"
-
-    graph_connections = [GraphConnection(Node, Link, Node)]
+    key_: str = Field(..., alias="_key")  # Layout name
+    name: str | None = None  # Layout's dispaly title, uses key if None
+    nodes: list[str] | None = None
+    layouts: dict | None = None

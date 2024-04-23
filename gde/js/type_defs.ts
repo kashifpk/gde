@@ -16,10 +16,10 @@ export interface LinkInfo {
 }
 
 export interface NodeInformationSchema {
-  _key: string
-  _meta: NodeMetaInformation
-  extra_info: object
-  _links: (LinkInfo | null)[]
+  // _key: string
+  // _meta: NodeMetaInformation
+  // extra_info: object
+  _links?: (LinkInfo | null)[]
   [x: string]: unknown  // allow extra fields
 }
 
@@ -40,4 +40,26 @@ export interface FieldSpecification {
 
 export interface FieldsMap {
   [name: string]: FieldSpecification
+}
+
+export interface NodeType {
+  _key: string
+  label_field: string | null
+  is_edge: boolean | null
+  default_display_type: 'color' | 'icon' | 'image' | null
+  default_display_value: string | null
+  fields: FieldSpecification[]
+  [x: string]: unknown  // allow extra fields
+}
+
+export interface NodeTypesMap {
+  [name: string]: NodeType
+}
+
+export interface CollectionConfig extends NodeType {
+  fields_schema: string
+}
+
+export interface CollectionsConfigMap {
+  [name: string]: CollectionConfig
 }

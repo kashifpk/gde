@@ -7,10 +7,11 @@
     title="Add/Update Node"
     elevated
   >
-    <v-card-text>
+    <v-card-text v-if="props.modelValue">
+      <p class="text-error" v-if="errorMessage">{{ errorMessage }}</p>
       <DataEditor :fields="editorFields" v-model="fieldsData" initial-mode="edit" />
       <hr />
-      <form>
+      <form v-if="isExtraInfoAllowed()">
         <label for="extra-info">Extra info</label>
         <Codemirror id="extra-info"
           v-model="extra_info"
@@ -43,7 +44,7 @@
 <script setup lang="ts">
 
   import axios from "axios"
-  import { onMounted, computed, ref, reactive, watch, nextTick} from "vue"
+  import { onMounted, ref, watch } from "vue"
   import { mdiCheckCircle, mdiCloseCircle } from '@mdi/js'
 
   import { Codemirror } from "vue-codemirror"
@@ -51,23 +52,28 @@
   import { python } from "@codemirror/lang-python"
   import { oneDark } from "@codemirror/theme-one-dark"
 
-  import type {FieldSpecification, FieldsData} from "../type_defs.ts"
+  import type { FieldSpecification } from "../type_defs.ts"
   import { useStore } from '../store.ts'
+  import { GDENode } from "../node_utils"
   import DataEditor from "./DataEditor.vue"
 
-  const props = defineProps({
-    modelValue: {
-      type: Object
-    },
-    mode: {
-      type: String,
-      required: true,
-    },
-    nodeType: {
-      type: String,
-      required: true
-    }
-  })
+  interface ExpectedModelValue {
+    _key?: string
+    _id?: string
+    _collection?: string
+    node_type?: string
+    [x: string]: unknown  // allow extra fields
+
+  }
+
+  interface Props {
+    modelValue: GDENode
+    // modelValue: ExpectedModelValue
+    mode: string
+    nodeType: string
+  }
+
+  const props = defineProps<Props>()
 
   const emit = defineEmits(['update:modelValue', 'cancel', 'save'])
 
@@ -75,21 +81,32 @@
 
   // const nodeKeyTextBox = ref()
   const store = useStore()
+  const errorMessage = ref("")
   const extra_info = ref("")
-  const fieldsData = ref<FieldsData>({})
+  const fieldsData = ref<ExpectedModelValue>({})
   const nodeTypes = ref({})
+  const collectionsConfig = ref({})
   const nodeTypeNames = ref([])
   const editorFields = ref<FieldSpecification[]>([])
 
 
   onMounted(async () => {
-    fieldsData.value = {...props.modelValue}
+    fieldsData.value = {...props.modelValue.node_obj}
 
-    extra_info.value = JSON.stringify(props.modelValue.extra_info, null, 2)
-    console.log("model value:", props.modelValue)
+    // add _id field to fieldsData.value if not already present
+    if (fieldsData.value._id == undefined)
+      fieldsData.value._id = ""
 
-    // set nodeTypes.value to only those nodes in store.nodeTypes where is_edge is true
     let is_edge = props.nodeType == "edge"
+
+    // only use collectionsConfig where is_edge matches node type
+    for(let collection in store.collectionsConfig) {
+      if(store.collectionsConfig[collection].is_edge == is_edge) {
+        collectionsConfig.value[collection] = store.collectionsConfig[collection]
+      }
+    }
+
+    // set nodeTypes.value to only those nodes in store.nodeTypes where is_edge matches the node type
     for(let nodeType in store.nodeTypes) {
       if(store.nodeTypes[nodeType].is_edge == is_edge) {
         nodeTypes.value[nodeType] = store.nodeTypes[nodeType]
@@ -99,6 +116,21 @@
     nodeTypeNames.value = Object.keys(nodeTypes.value)
     updateFieldsData()
     buildEditorFields()
+
+    // TODO: Determine extra info from collection config or node type information
+    // create new object with all fields from props.modelValue.node_obj unless the key starts with underscore
+    let extraFields = Object.fromEntries(
+      Object.entries(props.modelValue.node_obj)
+      .filter(([key]) => !key.startsWith('_'))
+      .filter(([key]) => !editorFields.value.find(field => field.name == key))
+    )
+
+    if (is_edge) {
+      delete extraFields.source
+      delete extraFields.target
+    }
+
+    extra_info.value = JSON.stringify(extraFields, null, 2)
 
   })
 
@@ -110,66 +142,146 @@
     { deep: true }
   )
 
+  // specify return type of arrow function as boolean
+
+  const isExtraInfoAllowed = (): boolean => {
+    // TODO: Actually determine this from either collection config or node type information
+    if (fieldsData.value._collection) {
+      if (collectionsConfig.value[fieldsData.value._collection]) {
+        return collectionsConfig.value[fieldsData.value._collection].allow_extra_fields
+      }
+    }
+    return false
+  }
   const updateFieldsData = () => {
     // set the label and node type fields for DataEditor
-    fieldsData.value.label = fieldsData.value._meta.label == undefined ? "" : fieldsData.value._meta.label
-    fieldsData.value.node_type = fieldsData.value._meta.node_type == undefined ? "" : fieldsData.value._meta.node_type
+    const nodeObj = new GDENode(props.modelValue)
+
+    fieldsData.value._collection = nodeObj._collection
+    fieldsData.value._key = nodeObj._key
+    // fieldsData.value.label = fieldsData.value._meta.label == undefined ? "" : fieldsData.value._meta.label
+    // fieldsData.value.node_type = fieldsData.value._meta.node_type == undefined ? "" : fieldsData.value._meta.node_type
   }
 
   const buildEditorFields = () => {
     // empty editorFields.value array
     editorFields.value = []
+    let collectionChoices = []
+    if (props.nodeType == 'edge') {
+      collectionChoices = store.edges
+    } else {
+      collectionChoices = store.vertices
+    }
 
+    editorFields.value.push({name: '_collection', label: "Collection", data_type: "string", required: true, choices: collectionChoices})
     editorFields.value.push({name: '_key', label: "Key", data_type: "string", required: true})
+
     if (props.nodeType == 'edge') {
       editorFields.value.splice(1, 0, {name: 'source', data_type: "string", label: "Source", value: props.modelValue['source'], required: true});
       editorFields.value.splice(2, 0, {name: 'target', data_type: "string", label: "Target", value: props.modelValue['target'], required: true});
     }
-    editorFields.value.push({name: 'node_type', data_type: "string", label: 'Type', choices: nodeTypeNames.value})
 
-    if(fieldsData.value.node_type == "" || fieldsData.value.node_type == undefined)
-      editorFields.value.push({name: 'label', data_type: "string", label: "Node Label"})
-    else {
+    // if we have collection config for the collection, add fields using collection config.
+    if (fieldsData.value._collection) {
+      if (collectionsConfig.value[fieldsData.value._collection]) {
+        collectionsConfig.value[fieldsData.value._collection].fields.forEach((field: FieldSpecification) => {
+
+          if (fieldsData.value[field.name] == undefined){
+            fieldsData.value[field.name] = null
+          }
+
+          if (field.name == 'node_type') {
+            // if node type field is present, add choices from nodeTypes.value
+            field.choices = nodeTypeNames.value
+          }
+
+          editorFields.value.push(field)
+        })
+        console.log("Updated editor fields: ", editorFields.value)
+      }
+    }
+
+    if (fieldsData.value.node_type) {
       // add fields from nodeTypes.value.fields for the current selected node into editorFields
       console.log("trying to add fields based on node type")
       console.log(fieldsData.value.node_type)
-      nodeTypes.value[fieldsData.value.node_type].fields.forEach(field => {
+      nodeTypes.value[fieldsData.value.node_type].fields.forEach((field: FieldSpecification) => {
         editorFields.value.push(field)
       })
     }
+
+    // if(fieldsData.value.node_type == "" || fieldsData.value.node_type == undefined)
+    //   editorFields.value.push({name: 'label', data_type: "string", label: "Node Label"})
+    // else {
+    //   // add fields from nodeTypes.value.fields for the current selected node into editorFields
+    //   console.log("trying to add fields based on node type")
+    //   console.log(fieldsData.value.node_type)
+    //   nodeTypes.value[fieldsData.value.node_type].fields.forEach(field => {
+    //     editorFields.value.push(field)
+    //   })
+    // }
   }
 
-  const getMetaLabel = () => {
-    if (fieldsData.value.label)
-      return fieldsData.value.label
 
-    if (fieldsData.value.node_type) {
-      if (fieldsData.value[store.nodeTypes[fieldsData.value.node_type].label_field])
-        return fieldsData.value[store.nodeTypes[fieldsData.value.node_type].label_field]
-    }
-
-    return fieldsData.value._key
-  }
-
-  const save = () => {
+  const save = async () => {
     if (extra_info.value) {
       console.log("have extra info")
-      fieldsData.value.extra_info = JSON.parse(extra_info.value)
-    }
-    console.log("fieldsData on save", fieldsData.value)
-    let meta = {
-      label: getMetaLabel(),
-      node_type: fieldsData.value.node_type,
-      display_type: fieldsData.value.node_type ? store.nodeTypes[fieldsData.value.node_type].default_display_type : null,
-      display_value: fieldsData.value.node_type ? store.nodeTypes[fieldsData.value.node_type].default_display_value : null
+      // add extra_info properties to fieldsData.value
+      fieldsData.value = {...fieldsData.value, ...JSON.parse(extra_info.value)}
     }
 
-    fieldsData.value._meta = {...meta}
-    delete fieldsData.value.label
-    delete fieldsData.value.node_type
-    console.log(fieldsData.value)
-    emit('update:modelValue', fieldsData.value)
-    emit('save')
+    console.log("fieldsData on save", fieldsData.value)
+
+    interface NodeData {
+      _id: string
+      _collection?: string
+      _key?: string
+      [x: string]: unknown  // allow extra fields
+    }
+
+    let nodeData: NodeData = {_id: "", ...fieldsData.value}
+    nodeData._id = nodeData._collection + '/' + nodeData._key
+
+    console.log("nodeData:", nodeData)
+    delete nodeData._collection
+    delete nodeData._key
+
+    // TODO: Handle update here.
+    let url = import.meta.env.VITE_API_BASE_URL + '/items';
+    console.log(url)
+
+    let method = "POST"
+    if (props.mode == "update") {
+      method = "PUT"
+    }
+
+    try {
+      const response = await axios.request({url: url, method: method, data: nodeData})
+      console.log(response)
+      if (response.status == 201 || response.status == 200) {
+        emit('update:modelValue', new GDENode(response.data))
+        emit('save')
+      }
+    } catch (error){
+      errorMessage.value = 'Error inserting/updating node - ' + error.response.statusText
+    }
+
+    // let postData = {
+    //   graph_name: graphName.value,
+    // axios.post(url, postData).then(response => {
+    //   console.log(response)
+    //   statusMessage.value = response.data
+    //   statusMessage.value = '[' + response.status + ' - ' + response.statusText + '] ' +
+    //     response.data
+    // }).catch(error => {
+    //   hasError.value = true
+    //   console.log(error)
+    //   statusMessage.value = '[' + error.response.status + ' - ' + error.response.statusText + '] ' +
+    //     error.response.data.detail
+    // })
+
+    // emit('update:modelValue', fieldsData.value)
+    // emit('save')
   }
 </script>
 

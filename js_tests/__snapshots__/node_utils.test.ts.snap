@@ -1,0 +1,7 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`GDE node creation works 1`] = `"nodes/test"`;
+
+exports[`GDE node creation works 2`] = `"nodes"`;
+
+exports[`GDE node creation works 3`] = `"test"`;

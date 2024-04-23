@@ -1,3 +1,5 @@
+/// <reference types="vitest" />
+
 import { defineConfig } from 'vite';
 import vue from '@vitejs/plugin-vue';
 import vuetify from 'vite-plugin-vuetify';
@@ -37,5 +39,9 @@ export default defineConfig({
   },
   server: {
     port: 3333
+  },
+  test: {
+    environment: 'jsdom',
+    include: ['js_tests/*.{test,spec}.{js,mjs,cjs,ts,mts,cts,jsx,tsx}']
   }
 })

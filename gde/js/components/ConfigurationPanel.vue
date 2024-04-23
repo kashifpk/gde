@@ -3,7 +3,7 @@
   .panel {
     position: absolute;
     left: 99.8%;
-    top: 5vh;
+    top: 7vh;
     z-index: 1;
     column-gap: 1vh;
     width: 1%;

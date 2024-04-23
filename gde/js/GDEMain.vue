@@ -1,13 +1,13 @@
 <style>
 .graph {
   border: 1px solid #837f7f;
-  height: 92vh;
+  height: 90vh;
 
 }
 
 #graph-div {
   width: 98%;
-  margin-top: 5vh;
+  margin-top: 7vh;
 
 }
 
@@ -39,7 +39,7 @@ by the background circle. */
 
 <template>
   <v-layout>
-    <v-app-bar density="compact">
+    <v-app-bar>
       <template v-slot:prepend>
 
         <v-app-bar-nav-icon :icon="mdiGraph"></v-app-bar-nav-icon>
@@ -48,12 +48,14 @@ by the background circle. */
         <v-btn class="ms-2" title="Load graph" :icon="mdiBookOpenBlankVariantOutline" @click="loadGraph()"></v-btn>
         <v-btn class="ms-2" title="Save graph" :icon="mdiContentSave" @click="saveGraph()"></v-btn>
 
-        <Field v-model="graphName" class="mt-2" label="Graph" no-separate-label />
-
+        <v-spacer />
+        <v-text-field label="Graph" v-model="graphName" style="min-width: 12vw;" class="mt-6" variant="outlined" density="compact" ></v-text-field>
+        <v-spacer />
         <v-btn class="ms-2" :icon="mdiOpenInNew" title="Open node/edge detail view window"
           @click="openDetailWindow()"></v-btn>
         <v-btn class="ms-2" title="Save SVG" :icon="mdiDownloadCircleOutline" @click="saveSVG"></v-btn>
-
+        <v-text-field v-model="search" label="Search" style="min-width: 12vw;" class="mt-6" @keydown.enter.prevent="doSearch()" variant="outlined" density="compact" ></v-text-field>
+        <v-btn class="ms-2" title="Search" :icon="mdiMagnify" @click="doSearch()"></v-btn>
       </template>
 
       <template v-slot:append>
@@ -62,10 +64,10 @@ by the background circle. */
 
       </template>
     </v-app-bar>
-
   </v-layout>
 
   <ConfigurationPanel />
+
   <div id="graph-div" ref="graphDiv">
     <v-network-graph ref="graph" class="graph" :nodes="nodes" :edges="edges" :layouts="layouts" :configs="config"
       :event-handlers="eventHandlers">
@@ -126,11 +128,11 @@ by the background circle. */
   </div>
 
   <v-dialog id="nodeEditor" tabindex="-1" v-model="displayEditorModal" retain-focus width="auto" scrollable>
-    <NodeEditor :mode="editorMode" :node-type="currentNodeType" v-model="nodeData" @cancel="displayEditorModal = false"
+    <NodeEditor :mode="editorMode" :node-type="currentNodeType" v-model="nodeObj" @cancel="displayEditorModal = false"
       @save="nodeEditorUpdated()" />
   </v-dialog>
 
-  <div class="text-center status" :class="{ 'text-danger': hasError }" style="height: 3vh;">
+  <div class="text-center status" :class="{ 'text-error': hasError }" style="height: 3vh;">
     {{ statusMessage }}
   </div>
 </template>
@@ -148,17 +150,16 @@ import { logicAnd } from '@vueuse/math'
 
 import { onMounted, computed, ref } from "vue";
 import {
-  mdiGraph, mdiFilePlus, mdiHeart, mdiBookOpenBlankVariantOutline,
+  mdiGraph, mdiFilePlus, mdiMagnify, mdiBookOpenBlankVariantOutline,
   mdiContentSave, mdiOpenInNew, mdiDownloadCircleOutline
 } from '@mdi/js'
 
 import { useStore } from "./store.ts";
-import Field from "./components/Field.vue";
 import NodeEditor from "./components/NodeEditor.vue";
 import ConfigurationPanel from "./components/ConfigurationPanel.vue";
 
-import { getNodeColor, getEdgeColor, getNodeTypes } from './graph_nodes_utils.ts'
-import type { NodeInformationSchema } from "./type_defs.ts"
+import { getNodeColor, getEdgeColor } from './graph_nodes_utils.ts'
+import { GDENode } from "./node_utils.ts"
 
 const store = useStore()
 const search = ref("")
@@ -174,10 +175,12 @@ const graphDiv = ref(null)
 const detailWindow = ref(null)
 
 const editorMode = ref("")
+const selectedNode = ref<GDENode>()
 const currentNodeType = ref("")
 
 const newNodePosition = { x: 10, y: 10 }
-const nodeData = ref<NodeInformationSchema>()
+const nodeObj = ref<GDENode>()
+
 const linkMode = ref(false)
 const newLinkFrom = ref("")
 const newLinkTo = ref("")
@@ -195,13 +198,32 @@ const isDetailWindowPresent = () => {
 
   return detailWindow.value != null
 }
+const keys = useMagicKeys()
+const lKey = keys['l']
+const delKey = keys['Delete']
+const shiftKey = keys['Shift']
+const shiftDel = keys['Shift+Delete']
 
-const { l } = useMagicKeys()
-whenever(logicAnd(l, notUsingInput), () => {
+whenever(logicAnd(lKey, notUsingInput), () => {
   if (!displayEditorModal.value) {
     linkMode.value = !linkMode.value
   }
 
+})
+
+whenever(delKey, () => {
+  // console.log("Del key pressed!")
+  if(!shiftKey)
+    deleteNodeFromGraph()
+})
+
+whenever(shiftDel, async () => {
+  // console.log("Shift+Del key pressed!")
+  let isSuccessful = await deleteNodeFromDB()
+  // console.log("DB del successful?", isSuccessful)
+
+  if (isSuccessful === true)
+    deleteNodeFromGraph()
 })
 
 const nodes = ref({
@@ -224,6 +246,7 @@ const config = ref({
     scalingObjects: true,
   },
   node: {
+    selectable: true,
     label: {
       directionAutoAdjustment: true,
       text: node => node._meta.label,
@@ -231,8 +254,9 @@ const config = ref({
     }
   },
   edge: {
+    selectable: true,
     normal: {
-      color: (node) => {
+      color: (node: GDENode) => {
         return getEdgeColor(node)
       }
     },
@@ -246,7 +270,7 @@ const config = ref({
 
 const eventHandlers = {
   "node:click": ({ node }) => {
-    // toggle
+    selectedNode.value = new GDENode(nodes.value[node])
     if (linkMode.value == false) {
       if (isDetailWindowPresent()) {
         let data = nodes.value[node]
@@ -264,18 +288,25 @@ const eventHandlers = {
       newLinkFrom.value = node
     } else if (newLinkTo.value == "") {
       newLinkTo.value = node
-      addNewEdge()
+      //addNewEdge()
+      showNodeEditor('new', 'edge', null, null)
     }
   },
   "node:dblclick": ({ node }) => {
-    let ndata = nodes.value[node]
-    ndata._key = node
-    showNodeEditor('update', 'node', null, ndata)
+    showNodeEditor('update', 'node', null, nodes.value[node])
+  },
+  "edge:click": ({ edge }) => {
+    selectedNode.value = new GDENode(edges.value[edge])
   },
   "edge:dblclick": ({ edge }) => {
-    let edata = edges.value[edge]
-    edata._key = edge
-    showNodeEditor('update', 'edge', null, edata)
+    showNodeEditor('update', 'edge', null, edges.value[edge])
+  },
+  "view:click": () => {
+    selectedNode.value = null
+    if (linkMode.value == true) {
+      newLinkFrom.value = ""
+      newLinkTo.value = ""
+    }
   },
   "view:dblclick": async (e) => {
     showNodeEditor('new', 'node', e)
@@ -284,39 +315,88 @@ const eventHandlers = {
 
 onMounted(async () => {
   await store.loadNodeTypes()
+  await store.loadCollectionsConfig()
+  await store.loadDBInfo()
 });
+
+const deleteNodeFromDB = async (): Promise<boolean> => {
+  hasError.value = false
+
+  if (selectedNode.value) {
+    let url = import.meta.env.VITE_API_BASE_URL + '/items/' + selectedNode.value._id
+    console.log(url)
+
+    await axios.delete(url).then(response => {
+      if (response.status != 204) {
+        hasError.value = true
+        statusMessage.value = "Error deleting node '" + selectedNode.value._id + "'"
+        return false
+      }
+
+      if (selectedNode.value._is_edge)
+        delete edges.value[selectedNode.value._id]
+      else
+        delete nodes.value[selectedNode.value._id]
+
+      statusMessage.value = "Node '" + selectedNode.value._id + "' deleted"
+
+      return true
+    }).catch(error => {
+      hasError.value = true
+      statusMessage.value = '[' + error.response.status + ' - ' + error.response.statusText + '] ' +
+        error.response.data.detail
+
+      return false
+    })
+  }
+
+  return false
+}
+
+const deleteNodeFromGraph = () => {
+  if (selectedNode.value) {
+    if (selectedNode.value._is_edge)
+      delete edges.value[selectedNode.value._id]
+    else
+      delete nodes.value[selectedNode.value._id]
+  }
+}
 
 const showNodeEditor = (
   mode: 'new' | 'update',
   nodeType: 'node' | 'edge',
   e = null,
-  data: NodeInformationSchema | null = null
+  data: GDENode | null = null
 ) => {
-
+  console.log(mode, nodeType, e, data)
   editorMode.value = mode
   currentNodeType.value = nodeType
 
-  if (mode == 'new' && nodeType == 'node') {
-    const point = { x: event.offsetX, y: event.offsetY }
-    // translate coordinates: DOM -> SVG
-    const svgPoint = graph.value.translateFromDomToSvgCoordinates(point)
-    console.log(svgPoint)
-    newNodePosition.x = svgPoint.x
-    newNodePosition.y = svgPoint.y
-    console.log("new node position", newNodePosition)
+  if (mode == 'new') {
+    if (nodeType == 'node') {
+      nodeObj.value = new GDENode({_id: ""})
+      const point = { x: e.event.offsetX, y: e.event.offsetY }
+      // translate coordinates: DOM -> SVG
+      const svgPoint = graph.value.translateFromDomToSvgCoordinates(point)
+      // console.log(svgPoint)
+      newNodePosition.x = svgPoint.x
+      newNodePosition.y = svgPoint.y
+      // console.log("new node position", newNodePosition)
+    }
+
+    if (nodeType == 'edge') {
+      // TODO: This should be replaced with auto key generation when key is not passed to items api.
+      const linkKey = 'links/' + newLinkFrom.value.replace('/', ':') + '-' + newLinkTo.value.replace('/', ':')
+      nodeObj.value = new GDENode({
+        _id: linkKey,
+        source: newLinkFrom.value,
+        target: newLinkTo.value,
+      })
+    }
   }
 
-
-  if (mode == 'new') {
-    nodeData.value = {
-      _key: graphName.value + '-',
-      label: null,
-      extra_info: {},
-      _meta: { node_type: null, label: null, display_type: null, display_value: null },
-      _links: []
-    }
-  } else { // mode is update
-    nodeData.value = { ...data }
+  if (mode == 'update') {
+    nodeObj.value = data
   }
 
   displayEditorModal.value = true
@@ -324,8 +404,13 @@ const showNodeEditor = (
 }
 
 const nodeEditorUpdated = () => {
-  if (editorMode.value == 'new' && currentNodeType.value == 'node') {
-    addNewNode()
+  if (editorMode.value == 'new') {
+    if (currentNodeType.value == 'node') {
+      addNewNode()
+    }
+    if (currentNodeType.value == 'edge') {
+      addNewEdge()
+    }
   }
 
   if (editorMode.value == 'update') {
@@ -336,31 +421,26 @@ const nodeEditorUpdated = () => {
 const addNewNode = () => {
   displayEditorModal.value = false
 
-  console.log("New node's data", nodeData.value)
+  console.log("New node's data", nodeObj.value)
+  nodes.value[nodeObj.value._id] = nodeObj.value
 
-  nodes.value[nodeData.value._key] = JSON.parse(JSON.stringify(nodeData.value))  // deep copy
-  layouts.value.nodes[nodeData.value._key] = { x: newNodePosition.x, y: newNodePosition.y }
+  layouts.value.nodes[nodeObj.value._id] = { x: newNodePosition.x, y: newNodePosition.y }
+  statusMessage.value = "New node '" + nodeObj.value._id + "' added"
 }
 
 const addNewEdge = () => {
-  const linkKey = newLinkFrom.value + '_' + newLinkTo.value
-  edges.value[linkKey] = {
-    source: newLinkFrom.value,
-    target: newLinkTo.value,
-    _meta: { node_type: null, label: null, display_type: null, display_value: null }
-  }
+  displayEditorModal.value = false
+  edges.value[nodeObj.value._id] = nodeObj.value
+
   newLinkFrom.value = ""
   newLinkTo.value = ""
 }
 
 const updateNode = () => {
-  let key = nodeData.value._key
-  delete nodeData.value._key
-
   if (currentNodeType.value == 'node') {
-    nodes.value[key] = { ...nodeData.value }
+    nodes.value[nodeObj.value._id] = nodeObj.value
   } else {
-    edges.value[key] = { ...nodeData.value }
+    edges.value[nodeObj.value._id] = nodeObj.value
   }
 
   displayEditorModal.value = false
@@ -446,4 +526,26 @@ const saveSVG = async () => {
   window.URL.revokeObjectURL(url)
 }
 
+const doSearch = async () => {
+  console.log('Search value: ', search.value)
+  let url = import.meta.env.VITE_API_BASE_URL + '/items/' + search.value;
+
+  // get data from url and set it as itemData using async-await syntax
+  try {
+    const response = await axios.get(url);
+    // console.log("Response: ", response)
+    const searchedNode = new GDENode(response.data)
+    nodes.value[searchedNode._id] = searchedNode
+    // console.log(nodes.value)
+    // console.log(searchedNode._meta)
+    statusMessage.value = search.value + ' node loaded'
+    hasError.value = false
+
+  } catch (error) {
+    // console.log("Error =>", error)
+    statusMessage.value = 'Error fetching node ' + search.value + ' - ' + error.response.statusText
+    hasError.value = true
+    return
+  }
+}
 </script>
