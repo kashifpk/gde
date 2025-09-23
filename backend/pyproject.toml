@@ -1,0 +1,82 @@
+[project]
+name = "gde"
+version = "0.1.0"
+description = "Graph Data Explorer - A full-stack application for creating and exploring data graphs"
+authors = [
+    {name = "Kashif Iftikhar", email = "kashif@compulife.com.pk"}
+]
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "fastapi[standard]>=0.116.1",
+    "jinja2>=3.1.2",
+    "pydantic>=2.11.0",
+    "pydantic-settings>=2.2.1",
+    "arango-orm @ file:///MyWork/Projects/arango-orm",
+    "typer>=0.9.0",
+    "rich>=13.6.0",
+    "python-slugify>=8.0.1",
+    "fastapi-views>=0.3.0",
+    "python-dotenv>=1.0.1",
+    "we @ file:///MyWork/Projects/we",
+    "httpx>=0.27.0",
+    "uvicorn>=0.23.2",
+]
+
+[project.optional-dependencies]
+dev = [
+    "ruff>=0.1.1",
+    "basedpyright>=1.10.0",
+    "ipython>=8.16.1",
+]
+test = [
+    "pytest>=8.4.2",
+    "pytest-cov>=7.0.0",
+    "pytest-env>=1.1.5",
+    "pytest-asyncio>=1.2.0",
+    "mock>=5.2.0",
+]
+
+[project.scripts]
+gde = "gde.cli:main"
+
+[build-system]
+requires = ["setuptools", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[tool.uv]
+package = true
+
+[tool.setuptools.packages.find]
+include = ["gde*"]
+exclude = ["static*", "js_tests*", "node_modules*"]
+
+[tool.basedpyright]
+venvPath = "."
+venv = ".venv"
+
+[tool.ruff]
+line-length = 100
+src = ["gde"]
+
+[tool.pytest.ini_options]
+minversion = "8.0"
+addopts = "--cov=gde --cov-fail-under=50"
+testpaths = [
+    "tests",
+]
+
+filterwarnings = [
+    "ignore::DeprecationWarning",
+]
+
+env = [
+    "ENVIRONMENT=testing"
+]
+
+[dependency-groups]
+dev = [
+    "basedpyright>=1.31.4",
+    "ipython>=9.5.0",
+    "ruff>=0.13.1",
+]

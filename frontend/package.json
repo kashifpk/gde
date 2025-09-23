@@ -1,0 +1,43 @@
+{
+  "name": "gde-frontend",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "vitest"
+  },
+  "dependencies": {
+    "@codemirror/lang-json": "^6.0.2",
+    "@codemirror/lang-python": "^6.2.1",
+    "@codemirror/theme-one-dark": "^6.1.3",
+    "@vue-flow/background": "^1.3.2",
+    "@vue-flow/controls": "^1.1.3",
+    "@vue-flow/core": "^1.46.4",
+    "@vue-flow/minimap": "^1.5.4",
+    "@vue-flow/node-toolbar": "^1.1.1",
+    "@vueuse/core": "^10.11.1",
+    "@vueuse/math": "^10.11.1",
+    "axios": "^1.12.2",
+    "codemirror": "^6.0.2",
+    "dotenv": "^16.6.1",
+    "pinia": "^2.3.1",
+    "vue": "^3.5.21",
+    "vue-codemirror": "^6.1.1",
+    "vue-router": "^4.5.1",
+    "vuetify": "^3.10.2"
+  },
+  "devDependencies": {
+    "@mdi/js": "^7.4.47",
+    "@pinia/testing": "^0.1.3",
+    "@vitejs/plugin-vue": "^5.2.4",
+    "@vue/test-utils": "^2.4.6",
+    "jsdom": "^24.1.3",
+    "typescript": "^5.9.2",
+    "vite": "^5.4.20",
+    "vite-plugin-vuetify": "^2.1.2",
+    "vitest": "^1.6.1"
+  }
+}

@@ -1,0 +1,65 @@
+services:
+  arangodb:
+    image: arangodb:3.11
+    container_name: gde-arangodb-dev
+    environment:
+      ARANGO_ROOT_PASSWORD: dev_password
+    ports:
+      - "8529:8529"
+    volumes:
+      - arangodb_data_dev:/var/lib/arangodb3
+      - arangodb_apps_dev:/var/lib/arangodb3-apps
+    networks:
+      - gde-network
+
+  backend:
+    build:
+      context: .
+      dockerfile: ./backend/Dockerfile
+    container_name: gde-backend-dev
+    ports:
+      - "8000:8000"
+    environment:
+      - ENVIRONMENT=development
+      - DB_HOSTS=arangodb:8529
+      - DB_USERNAME=root
+      - DB_PASSWORD=dev_password
+      - DB_NAME=gde_dev
+      - WEBSITE_BASE_URL=http://localhost:3333
+      - STATIC_URL=/static/
+      - DEV_JS_SERVER=http://localhost:3333
+    volumes:
+      - ./backend:/app
+      - backend_uv_cache:/root/.cache/uv
+    depends_on:
+      - arangodb
+    networks:
+      - gde-network
+    command: ["uv", "run", "uvicorn", "gde.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: gde-frontend-dev
+    ports:
+      - "3333:3333"
+    environment:
+      - VITE_API_BASE_URL=http://localhost:8000
+    volumes:
+      - ./frontend:/app
+      - frontend_node_modules:/app/node_modules
+    depends_on:
+      - backend
+    networks:
+      - gde-network
+
+volumes:
+  arangodb_data_dev:
+  arangodb_apps_dev:
+  backend_uv_cache:
+  frontend_node_modules:
+
+networks:
+  gde-network:
+    driver: bridge

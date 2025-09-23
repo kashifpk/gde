@@ -1,0 +1,235 @@
+#!/bin/bash
+
+# DC - Docker Compose Helper Script
+# Common operations for GDE project
+
+set -e
+
+COMPOSE_DEV="docker-compose.dev.yml"
+COMPOSE_PROD="docker-compose.prod.yml"
+
+show_help() {
+    cat << EOF
+DC - Docker Compose Helper Script for GDE
+
+Usage: ./dc [COMMAND] [OPTIONS]
+
+Development Commands:
+  up, start           Start development environment
+  down, stop          Stop development environment
+  restart             Restart development environment
+  build               Build development containers
+  rebuild             Rebuild development containers (no cache)
+  logs [service]      Show logs (optionally for specific service)
+  shell [service]     Open shell in running container (default: backend)
+  ps                  Show running containers
+
+Production Commands:
+  prod:up             Start production environment
+  prod:down           Stop production environment
+  prod:build          Build production containers
+  prod:rebuild        Rebuild production containers (no cache)
+  prod:logs [service] Show production logs
+
+Database Commands:
+  db:shell            Connect to ArangoDB shell
+  db:backup           Backup database
+  db:restore [file]   Restore database from backup
+
+Utility Commands:
+  clean               Remove stopped containers and unused images
+  clean:all           Remove everything (containers, images, volumes)
+  install             Install dependencies in containers
+  test                Run tests
+  lint                Run linting
+  format              Format code
+
+Examples:
+  ./dc up                    # Start development environment
+  ./dc logs backend          # Show backend logs
+  ./dc shell frontend        # Open shell in frontend container
+  ./dc prod:up               # Start production environment
+  ./dc clean                 # Clean up unused Docker resources
+
+EOF
+}
+
+# Utility functions
+run_dev() {
+    docker-compose -f $COMPOSE_DEV "$@"
+}
+
+run_prod() {
+    docker-compose -f $COMPOSE_PROD "$@"
+}
+
+check_compose_file() {
+    local file=$1
+    if [ ! -f "$file" ]; then
+        echo "Error: $file not found!"
+        exit 1
+    fi
+}
+
+# Main command handling
+case "$1" in
+    # Development commands
+    "up"|"start")
+        check_compose_file $COMPOSE_DEV
+        echo "Setting up local dependencies..."
+        ./setup-deps.sh
+        echo "Starting development environment..."
+        run_dev up -d
+        echo "Development environment started!"
+        echo "Frontend: http://localhost:3333"
+        echo "Backend API: http://localhost:8000"
+        echo "ArangoDB: http://localhost:8529"
+        ;;
+    
+    "down"|"stop")
+        echo "Stopping development environment..."
+        run_dev down
+        ;;
+    
+    "restart")
+        echo "Restarting development environment..."
+        run_dev restart
+        ;;
+    
+    "build")
+        echo "Building development containers..."
+        run_dev build
+        ;;
+    
+    "rebuild")
+        echo "Rebuilding development containers (no cache)..."
+        run_dev build --no-cache
+        ;;
+    
+    "logs")
+        if [ -n "$2" ]; then
+            run_dev logs -f "$2"
+        else
+            run_dev logs -f
+        fi
+        ;;
+    
+    "shell")
+        service=${2:-backend}
+        echo "Opening shell in $service container..."
+        run_dev exec "$service" /bin/bash
+        ;;
+    
+    "ps")
+        run_dev ps
+        ;;
+    
+    # Production commands
+    "prod:up")
+        check_compose_file $COMPOSE_PROD
+        echo "Starting production environment..."
+        run_prod up -d
+        echo "Production environment started!"
+        ;;
+    
+    "prod:down")
+        echo "Stopping production environment..."
+        run_prod down
+        ;;
+    
+    "prod:build")
+        echo "Building production containers..."
+        run_prod build
+        ;;
+    
+    "prod:rebuild")
+        echo "Rebuilding production containers (no cache)..."
+        run_prod build --no-cache
+        ;;
+    
+    "prod:logs")
+        if [ -n "$2" ]; then
+            run_prod logs -f "$2"
+        else
+            run_prod logs -f
+        fi
+        ;;
+    
+    # Database commands
+    "db:shell")
+        echo "Connecting to ArangoDB shell..."
+        run_dev exec arangodb arangosh --server.endpoint http://localhost:8529 --server.username root
+        ;;
+    
+    "db:backup")
+        echo "Creating database backup..."
+        timestamp=$(date +%Y%m%d_%H%M%S)
+        backup_file="backup_${timestamp}.dump"
+        run_dev exec arangodb arangodump --server.endpoint http://localhost:8529 --server.username root --output-directory /tmp/backup
+        docker cp gde-arangodb-dev:/tmp/backup "./backups/$backup_file"
+        echo "Backup created: ./backups/$backup_file"
+        ;;
+    
+    "db:restore")
+        if [ -z "$2" ]; then
+            echo "Usage: ./dc db:restore [backup_file]"
+            exit 1
+        fi
+        echo "Restoring database from $2..."
+        docker cp "$2" gde-arangodb-dev:/tmp/restore
+        run_dev exec arangodb arangorestore --server.endpoint http://localhost:8529 --server.username root --input-directory /tmp/restore
+        ;;
+    
+    # Utility commands
+    "clean")
+        echo "Cleaning up stopped containers and unused images..."
+        docker container prune -f
+        docker image prune -f
+        ;;
+    
+    "clean:all")
+        echo "WARNING: This will remove ALL containers, images, and volumes!"
+        read -p "Are you sure? (y/N): " -n 1 -r
+        echo
+        if [[ $REPLY =~ ^[Yy]$ ]]; then
+            run_dev down -v
+            run_prod down -v
+            docker system prune -a -f --volumes
+            echo "Everything cleaned!"
+        else
+            echo "Cancelled."
+        fi
+        ;;
+    
+    "install")
+        echo "Installing dependencies..."
+        run_dev exec frontend bun install
+        run_dev exec backend uv sync
+        ;;
+    
+    "test")
+        echo "Running tests..."
+        run_dev exec backend uv run pytest
+        run_dev exec frontend bun test
+        ;;
+    
+    "lint")
+        echo "Running linting..."
+        run_dev exec backend uv run ruff check gde/
+        ;;
+    
+    "format")
+        echo "Formatting code..."
+        run_dev exec backend uv run ruff format gde/
+        ;;
+    
+    "help"|"-h"|"--help"|"")
+        show_help
+        ;;
+    
+    *)
+        echo "Unknown command: $1"
+        echo "Run './dc help' for usage information."
+        exit 1
+        ;;
+esac

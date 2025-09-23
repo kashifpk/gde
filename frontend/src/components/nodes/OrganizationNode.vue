@@ -1,0 +1,156 @@
+<template>
+  <div 
+    class="vue-flow__node-organization"
+    :class="{ selected: selected }"
+    :style="nodeStyle"
+  >
+    <!-- Organization icon -->
+    <div class="org-header">
+      <div class="org-icon">🏢</div>
+      <div class="org-name">{{ data.label }}</div>
+    </div>
+    
+    <!-- Organization details -->
+    <div class="org-details">
+      <div v-if="orgData.type" class="org-type">
+        {{ orgData.type }}
+      </div>
+      <div v-if="orgData.industry" class="org-industry">
+        {{ orgData.industry }}
+      </div>
+    </div>
+    
+    <!-- Handles for connections -->
+    <Handle 
+      v-for="handle in handles" 
+      :key="handle.id"
+      :type="handle.type"
+      :position="handle.position"
+      :id="handle.id"
+      class="vue-flow__handle"
+    />
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed } from 'vue'
+import { Handle, Position } from '@vue-flow/core'
+import type { NodeProps } from '@vue-flow/core'
+
+interface Props extends NodeProps {
+  data: {
+    gdeNode: any
+    label: string
+    color: string
+    displayType: string
+    displayValue: string
+  }
+}
+
+const props = defineProps<Props>()
+
+const nodeStyle = computed(() => ({
+  borderColor: props.selected ? '#ff9800' : '#9c27b0',
+  borderWidth: props.selected ? '2px' : '1px',
+  backgroundColor: props.selected ? 'rgba(255, 152, 0, 0.1)' : 'rgba(156, 39, 176, 0.1)'
+}))
+
+const orgData = computed(() => {
+  const gdeNode = props.data.gdeNode
+  return {
+    type: gdeNode.organization_type || gdeNode.type || '',
+    industry: gdeNode.industry || gdeNode.sector || '',
+    location: gdeNode.location || gdeNode.address || ''
+  }
+})
+
+// Define connection handles
+const handles = [
+  { id: 'top', type: 'target', position: Position.Top },
+  { id: 'bottom', type: 'source', position: Position.Bottom },
+  { id: 'left', type: 'target', position: Position.Left },
+  { id: 'right', type: 'source', position: Position.Right }
+]
+</script>
+
+<style scoped>
+.vue-flow__node-organization {
+  position: relative;
+  border-radius: 6px;
+  border: 1px solid #9c27b0;
+  background: rgba(156, 39, 176, 0.1);
+  padding: 10px;
+  min-width: 120px;
+  min-height: 80px;
+  display: flex;
+  flex-direction: column;
+  transition: all 0.1s linear;
+}
+
+.vue-flow__node-organization.selected {
+  border-color: #ff9800;
+  border-width: 2px;
+  background: rgba(255, 152, 0, 0.1);
+}
+
+.org-header {
+  display: flex;
+  align-items: center;
+  margin-bottom: 6px;
+}
+
+.org-icon {
+  font-size: 18px;
+  margin-right: 6px;
+  user-select: none;
+}
+
+.org-name {
+  color: #9c27b0;
+  font-size: 13px;
+  font-weight: bold;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.org-details {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.org-type,
+.org-industry {
+  color: #666;
+  font-size: 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.org-type {
+  font-weight: 500;
+}
+
+.org-industry {
+  font-style: italic;
+}
+
+.vue-flow__handle {
+  width: 8px;
+  height: 8px;
+  background: #9c27b0;
+  border: 1px solid #7b1fa2;
+}
+
+.vue-flow__handle:hover {
+  background: #ff9800;
+}
+
+.vue-flow__node-organization.selected .vue-flow__handle {
+  background: #ff9800;
+}
+</style>

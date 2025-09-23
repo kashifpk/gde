@@ -168,3 +168,16 @@ local-work
 
 # ignore letsencrypt certs folder on the server if present
 letsencrypt
+
+# Project-specific ignores
+.env
+.claude/
+secrets/*.txt
+backups/*.dump
+
+# Environment files (keep examples)
+backend/.env
+frontend/.env
+
+# Docker local dependencies
+backend/deps/

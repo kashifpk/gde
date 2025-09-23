@@ -1,0 +1,63 @@
+services:
+  arangodb:
+    image: arangodb:3.11
+    container_name: gde-arangodb-prod
+    environment:
+      ARANGO_ROOT_PASSWORD_FILE: /run/secrets/arango_root_password
+    ports:
+      - "8529:8529"
+    volumes:
+      - arangodb_data_prod:/var/lib/arangodb3
+      - arangodb_apps_prod:/var/lib/arangodb3-apps
+    networks:
+      - gde-network
+    secrets:
+      - arango_root_password
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.prod
+    container_name: gde-backend-prod
+    environment:
+      - ENVIRONMENT=production
+      - DB_HOSTS=arangodb:8529
+      - DB_USERNAME=root
+      - DB_PASSWORD_FILE=/run/secrets/arango_root_password
+      - DB_NAME=gde_prod
+      - WEBSITE_BASE_URL=https://yourdomain.com
+      - STATIC_URL=/static/
+    depends_on:
+      - arangodb
+    networks:
+      - gde-network
+    secrets:
+      - arango_root_password
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.prod
+    container_name: gde-frontend-prod
+    ports:
+      - "80:80"
+      - "443:443"
+    depends_on:
+      - backend
+    networks:
+      - gde-network
+    restart: unless-stopped
+
+volumes:
+  arangodb_data_prod:
+  arangodb_apps_prod:
+
+networks:
+  gde-network:
+    driver: bridge
+
+secrets:
+  arango_root_password:
+    file: ./secrets/arango_root_password.txt
