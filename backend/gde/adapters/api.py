@@ -1,0 +1,292 @@
+"""
+API endpoints for database adapters.
+
+Provides a unified REST API for connecting to and querying different
+database backends through the adapter interface.
+"""
+
+import logging
+from typing import Any
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
+
+from . import DatabaseAdapter, get_adapter_class, list_available_adapters
+
+log = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/api/v2", tags=["adapters"])
+
+# Active connections stored in memory
+# In production, consider using a more robust connection management system
+_connections: dict[str, DatabaseAdapter] = {}
+
+
+class ConnectionConfig(BaseModel):
+    """Configuration for creating a database connection."""
+
+    name: str  # Connection display name (used as identifier)
+    adapter: str  # Adapter type: "postgresql", "arangodb", etc.
+    config: dict[str, Any]  # Adapter-specific configuration
+
+
+class ConnectionInfo(BaseModel):
+    """Information about an active connection."""
+
+    name: str
+    adapter: str
+    healthy: bool
+
+
+class QueryRequest(BaseModel):
+    """Request body for executing native queries."""
+
+    query: str
+    params: dict[str, Any] | None = None
+
+
+# -- Adapter discovery --
+
+
+@router.get("/adapters")
+async def get_adapters() -> list[str]:
+    """List available adapter types."""
+    return list_available_adapters()
+
+
+# -- Connection management --
+
+
+@router.post("/connections")
+async def create_connection(conn_config: ConnectionConfig) -> dict[str, str]:
+    """
+    Create a new database connection.
+
+    Example for PostgreSQL:
+    ```json
+    {
+        "name": "my-postgres",
+        "adapter": "postgresql",
+        "config": {
+            "host": "localhost",
+            "port": 5432,
+            "database": "mydb",
+            "user": "postgres",
+            "password": "secret",
+            "schema": "public"
+        }
+    }
+    ```
+    """
+    if conn_config.name in _connections:
+        raise HTTPException(
+            status_code=409, detail=f"Connection '{conn_config.name}' already exists"
+        )
+
+    try:
+        adapter_class = get_adapter_class(conn_config.adapter)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    try:
+        adapter = adapter_class(**conn_config.config)
+        await adapter.connect()
+    except Exception as e:
+        log.exception(f"Failed to connect: {e}")
+        raise HTTPException(status_code=500, detail=f"Connection failed: {e}")
+
+    if not await adapter.health_check():
+        await adapter.disconnect()
+        raise HTTPException(status_code=500, detail="Connection health check failed")
+
+    _connections[conn_config.name] = adapter
+    log.info(f"Created connection '{conn_config.name}' using {conn_config.adapter}")
+
+    return {"status": "connected", "name": conn_config.name}
+
+
+@router.get("/connections")
+async def list_connections() -> list[ConnectionInfo]:
+    """List all active connections with their health status."""
+    result = []
+    for name, adapter in _connections.items():
+        # Determine adapter type from class name
+        adapter_type = adapter.__class__.__name__.replace("Adapter", "").lower()
+        healthy = await adapter.health_check()
+        result.append(ConnectionInfo(name=name, adapter=adapter_type, healthy=healthy))
+    return result
+
+
+@router.delete("/connections/{name}")
+async def close_connection(name: str) -> dict[str, str]:
+    """Close and remove a database connection."""
+    if name not in _connections:
+        raise HTTPException(status_code=404, detail=f"Connection '{name}' not found")
+
+    await _connections[name].disconnect()
+    del _connections[name]
+    log.info(f"Closed connection '{name}'")
+
+    return {"status": "disconnected", "name": name}
+
+
+# -- Helper to get adapter --
+
+
+def _get_adapter(name: str) -> DatabaseAdapter:
+    """Get an adapter by connection name, raising 404 if not found."""
+    if name not in _connections:
+        raise HTTPException(status_code=404, detail=f"Connection '{name}' not found")
+    return _connections[name]
+
+
+# -- Entity discovery --
+
+
+@router.get("/connections/{name}/entities")
+async def get_entities(name: str) -> list[str]:
+    """List all entities (tables, collections, etc.) in a connection."""
+    adapter = _get_adapter(name)
+    return await adapter.list_entities()
+
+
+@router.get("/connections/{name}/entities/{entity}/structure")
+async def get_entity_structure(name: str, entity: str):
+    """Get the structure/schema of an entity."""
+    adapter = _get_adapter(name)
+    try:
+        return await adapter.get_structure(entity)
+    except Exception as e:
+        log.exception(f"Failed to get structure for {entity}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# -- Data retrieval --
+
+
+@router.get("/connections/{name}/entities/{entity}/data")
+async def get_entity_data(
+    name: str, entity: str, limit: int = 100, offset: int = 0
+):
+    """Get data from an entity with pagination."""
+    adapter = _get_adapter(name)
+    return await adapter.get_data(entity, limit=limit, offset=offset)
+
+
+@router.get("/connections/{name}/entities/{entity}/records/{record_id}")
+async def get_record(name: str, entity: str, record_id: str):
+    """Get a single record by its ID/key."""
+    adapter = _get_adapter(name)
+    record = await adapter.get_record(entity, record_id)
+    if not record:
+        raise HTTPException(status_code=404, detail="Record not found")
+    return record
+
+
+# -- Links/relationships --
+
+
+@router.get("/connections/{name}/entities/{entity}/records/{record_id}/links")
+async def get_record_links(
+    name: str,
+    entity: str,
+    record_id: str,
+    direction: str = "both",
+    link_entity: str | None = None,
+):
+    """
+    Get linked/related data for a record.
+
+    Args:
+        direction: "outbound", "inbound", or "both"
+        link_entity: Optional filter to only show links to a specific entity
+    """
+    adapter = _get_adapter(name)
+    return await adapter.get_linked_data(
+        entity, record_id, link_entity=link_entity, direction=direction
+    )
+
+
+# -- Native queries --
+
+
+@router.post("/connections/{name}/query")
+async def execute_query(name: str, request: QueryRequest):
+    """
+    Execute a native query (SQL, AQL, Cypher, etc.).
+
+    The query syntax depends on the database type.
+    Named parameters use :param_name syntax and are passed in the params object.
+
+    Example:
+    ```json
+    {
+        "query": "SELECT * FROM users WHERE id = :user_id",
+        "params": {"user_id": 123}
+    }
+    ```
+    """
+    adapter = _get_adapter(name)
+    try:
+        return await adapter.execute_query(request.query, request.params)
+    except Exception as e:
+        log.exception(f"Query execution failed")
+        raise HTTPException(status_code=400, detail=f"Query failed: {e}")
+
+
+# -- CRUD operations --
+
+
+class RecordData(BaseModel):
+    """Request body for creating/updating records."""
+
+    data: dict[str, Any]
+
+
+@router.post("/connections/{name}/entities/{entity}/records")
+async def create_record(name: str, entity: str, record: RecordData):
+    """Create a new record in an entity."""
+    adapter = _get_adapter(name)
+    try:
+        return await adapter.create_record(entity, record.data)
+    except NotImplementedError:
+        raise HTTPException(status_code=501, detail="This adapter is read-only")
+    except Exception as e:
+        log.exception(f"Failed to create record")
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.put("/connections/{name}/entities/{entity}/records/{record_id}")
+async def update_record(name: str, entity: str, record_id: str, record: RecordData):
+    """Update an existing record."""
+    adapter = _get_adapter(name)
+    try:
+        result = await adapter.update_record(entity, record_id, record.data)
+        if not result:
+            raise HTTPException(status_code=404, detail="Record not found")
+        return result
+    except NotImplementedError:
+        raise HTTPException(status_code=501, detail="This adapter is read-only")
+    except HTTPException:
+        raise
+    except Exception as e:
+        log.exception(f"Failed to update record")
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.delete("/connections/{name}/entities/{entity}/records/{record_id}")
+async def delete_record(name: str, entity: str, record_id: str):
+    """Delete a record."""
+    adapter = _get_adapter(name)
+    try:
+        success = await adapter.delete_record(entity, record_id)
+        if not success:
+            raise HTTPException(status_code=404, detail="Record not found")
+        return {"status": "deleted"}
+    except NotImplementedError:
+        raise HTTPException(status_code=501, detail="This adapter is read-only")
+    except HTTPException:
+        raise
+    except Exception as e:
+        log.exception(f"Failed to delete record")
+        raise HTTPException(status_code=400, detail=str(e))

@@ -1,37 +1,27 @@
 <template>
-  <div 
+  <div
     class="vue-flow__node-person"
     :class="{ selected: selected }"
-    :style="nodeStyle"
   >
-    <!-- Person icon background circle -->
-    <div class="person-circle" :style="circleStyle">
-      
+    <!-- Background circle -->
+    <div class="node-circle" :style="circleStyle">
       <!-- Profile image if available -->
-      <img 
-        v-if="data.displayType === 'image' && data.displayValue" 
+      <img
+        v-if="data.displayType === 'image' && data.displayValue"
         :src="data.displayValue"
-        class="person-image"
+        class="node-image"
         alt="Person photo"
       />
-      
       <!-- Default person icon -->
-      <div v-else class="person-icon">
-        👤
-      </div>
+      <i v-else class="pi pi-user node-icon"></i>
     </div>
-    
+
     <!-- Person name label -->
-    <div class="person-label">{{ data.label }}</div>
-    
-    <!-- Additional info -->
-    <div v-if="personData.title" class="person-title">
-      {{ personData.title }}
-    </div>
-    
+    <div class="node-label">{{ data.label }}</div>
+
     <!-- Handles for connections -->
-    <Handle 
-      v-for="handle in handles" 
+    <Handle
+      v-for="handle in handles"
       :key="handle.id"
       :type="handle.type"
       :position="handle.position"
@@ -58,23 +48,10 @@ interface Props extends NodeProps {
 
 const props = defineProps<Props>()
 
-const nodeStyle = computed(() => ({
-  borderColor: props.selected ? '#4caf50' : '#2196f3',
-  borderWidth: props.selected ? '2px' : '1px'
-}))
-
 const circleStyle = computed(() => ({
-  backgroundColor: props.data.color || '#2196f3',
-  borderColor: '#1976d2'
+  backgroundColor: props.data.color || '#22c55e',
+  borderColor: '#16a34a'
 }))
-
-const personData = computed(() => {
-  const gdeNode = props.data.gdeNode
-  return {
-    title: gdeNode.title || gdeNode.job_title || gdeNode.position || '',
-    organization: gdeNode.organization || gdeNode.company || ''
-  }
-})
 
 // Define connection handles
 const handles = [
@@ -88,82 +65,74 @@ const handles = [
 <style scoped>
 .vue-flow__node-person {
   position: relative;
-  border-radius: 8px;
-  border: 1px solid #2196f3;
-  background: rgba(33, 150, 243, 0.1);
-  padding: 8px;
-  min-width: 80px;
-  min-height: 80px;
+  background: transparent;
+  padding: 0;
+  width: 60px;
+  height: 60px;
   display: flex;
   align-items: center;
   justify-content: center;
   flex-direction: column;
-  transition: all 0.1s linear;
 }
 
-.vue-flow__node-person.selected {
-  border-color: #4caf50;
-  border-width: 2px;
-  background: rgba(76, 175, 80, 0.1);
-}
-
-.person-circle {
-  width: 48px;
-  height: 48px;
+.node-circle {
+  width: 56px;
+  height: 56px;
   border-radius: 50%;
-  border: 2px solid #1976d2;
+  border: 2px solid #16a34a;
   display: flex;
   align-items: center;
   justify-content: center;
-  background-color: #2196f3;
+  background-color: #22c55e;
+  position: relative;
   overflow: hidden;
-  margin-bottom: 4px;
+  transition: all 0.15s;
 }
 
-.person-image {
+.vue-flow__node-person.selected .node-circle {
+  border-color: #ff6b6b;
+  border-width: 3px;
+  box-shadow: 0 0 10px rgba(255, 107, 107, 0.5);
+}
+
+.node-image {
   width: 100%;
   height: 100%;
   object-fit: cover;
   border-radius: 50%;
 }
 
-.person-icon {
+.node-icon {
   font-size: 24px;
   color: white;
   user-select: none;
 }
 
-.person-label {
-  color: #2196f3;
+.node-label {
+  position: absolute;
+  bottom: -25px;
+  left: 50%;
+  transform: translateX(-50%);
   font-size: 12px;
-  font-weight: bold;
-  text-align: center;
+  white-space: nowrap;
   max-width: 120px;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
-  margin-bottom: 2px;
-}
-
-.person-title {
-  color: #666;
-  font-size: 10px;
-  text-align: center;
-  max-width: 120px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-style: italic;
+  pointer-events: none;
+  background: rgba(0, 0, 0, 0.7);
+  color: #fff;
+  padding: 2px 6px;
+  border-radius: 4px;
 }
 
 .vue-flow__handle {
   width: 8px;
   height: 8px;
-  background: #2196f3;
-  border: 1px solid #1976d2;
+  background: #555;
+  border: 1px solid #333;
 }
 
 .vue-flow__handle:hover {
-  background: #4caf50;
+  background: #22c55e;
 }
 </style>

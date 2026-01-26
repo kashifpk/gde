@@ -139,7 +139,7 @@ const handles = [
   bottom: -25px;
   left: 50%;
   transform: translateX(-50%);
-  color: #yellow;
+  color: #fff;
   font-size: 12px;
   white-space: nowrap;
   max-width: 120px;

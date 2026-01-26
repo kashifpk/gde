@@ -1,65 +1,73 @@
+/**
+ * Type Definitions for GDE 2.0
+ *
+ * Core types used throughout the application.
+ * File-specific types are in services/fileService.ts
+ */
 
+// Re-export file service types for convenience
+export type {
+  GDEFile,
+  GDEFileMetadata,
+  NodeData,
+  EdgeData,
+  Layout,
+  NodeTypeDefinition,
+  EdgeTypeDefinition,
+  FieldDefinition
+} from './services/fileService'
+
+export type { ConnectionConfig, ConnectionInfo } from './services/adapters'
+
+/**
+ * Node meta information for display purposes
+ */
 export interface NodeMetaInformation {
   node_type: string | null
   label: string | null
-  display_type: 'color' | 'icon' | 'image' | null
+  display_type: 'color' | 'icon' | 'image' | 'general' | 'titled' | null
   display_value: string | null
 }
 
+/**
+ * Vue Flow node layout position
+ */
+export interface VNGNodeLayout {
+  x: number
+  y: number
+}
 
-export interface LinkInfo {
-  _key: string
+/**
+ * Legacy v-network-graph node type (kept for compatibility)
+ */
+export interface VNGNode {
+  [key: string]: unknown
+}
+
+/**
+ * Legacy v-network-graph edge type (kept for compatibility)
+ */
+export interface VNGEdge {
   source: string
   target: string
-  _meta: NodeMetaInformation
-  linked_node: NodeInformationSchema
+  [key: string]: unknown
 }
 
-export interface NodeInformationSchema {
-  // _key: string
-  // _meta: NodeMetaInformation
-  // extra_info: object
-  _links?: (LinkInfo | null)[]
-  [x: string]: unknown  // allow extra fields
+/**
+ * GDE Node layout position
+ */
+export interface GDENodeLayout {
+  x: number
+  y: number
 }
 
-export interface FieldsData {
-  node_type?: string | null
-  [name: string]: string | object | NodeMetaInformation
-}
-
-export interface FieldSpecification {
-  name: string
-  label?: string | null
-  data_type?: string | null
-  required?: boolean | null
-  content_type?: string | null
-  choices?: any[] | null
-  [x: string]: unknown  // allow extra fields
-}
-
-export interface FieldsMap {
-  [name: string]: FieldSpecification
-}
-
-export interface NodeType {
-  _key: string
-  label_field: string | null
-  is_edge: boolean | null
-  default_display_type: 'color' | 'icon' | 'image' | null
-  default_display_value: string | null
-  fields: FieldSpecification[]
-  [x: string]: unknown  // allow extra fields
-}
-
-export interface NodeTypesMap {
-  [name: string]: NodeType
-}
-
-export interface CollectionConfig extends NodeType {
-  fields_schema: string
-}
-
-export interface CollectionsConfigMap {
-  [name: string]: CollectionConfig
+/**
+ * GDE Node data interface
+ */
+export interface GDENodeData {
+  _id?: string
+  _key?: string
+  label?: string
+  node_type?: string
+  [key: string]: unknown
 }

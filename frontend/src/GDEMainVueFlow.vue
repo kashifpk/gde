@@ -1,753 +1,825 @@
-<style>
-#graph-div {
-  width: 100%;
-  height: calc(100vh - 64px - 32px); /* Full height minus app bar and status bar */
-  position: relative;
+<template>
+  <div class="gde-app">
+    <!-- Toolbar -->
+    <Toolbar class="gde-toolbar">
+      <template #start>
+        <div class="flex align-items-center gap-2">
+          <i class="pi pi-sitemap text-xl text-primary"></i>
+          <span class="font-semibold text-lg">GDE</span>
+          <Divider layout="vertical" />
+          <FileMenu @file-opened="onFileOpened" @new-file="onNewFile" @before-save="onBeforeSave" />
+        </div>
+      </template>
+
+      <template #center>
+        <div class="flex align-items-center gap-2">
+          <IconField>
+            <InputIcon class="pi pi-search" />
+            <InputText v-model="search" placeholder="Search nodes..." class="w-12rem" size="small" @keydown.enter.prevent="doSearch()" />
+          </IconField>
+        </div>
+      </template>
+
+      <template #end>
+        <div class="flex align-items-center gap-2">
+          <Button
+            :icon="linkMode ? 'pi pi-link' : 'pi pi-minus'"
+            :severity="linkMode ? 'warn' : 'secondary'"
+            :label="linkMode ? 'Linking' : 'Link'"
+            size="small"
+            @click="linkMode = !linkMode"
+          />
+          <Divider layout="vertical" />
+          <ThemeToggle />
+          <Button
+            icon="pi pi-bars"
+            :severity="showRightPanel ? 'primary' : 'secondary'"
+            text
+            size="small"
+            @click="showRightPanel = !showRightPanel"
+            v-tooltip.bottom="'Toggle panel'"
+          />
+        </div>
+      </template>
+    </Toolbar>
+
+    <!-- Main Content Area -->
+    <div class="gde-content">
+      <Splitter class="h-full" :gutterSize="4">
+        <!-- Graph Canvas -->
+        <SplitterPanel :size="showRightPanel ? 70 : 100" :minSize="40">
+          <div
+            class="graph-wrapper"
+            ref="graphWrapper"
+            @dblclick="onCanvasDoubleClick"
+            @dragover.prevent="onDragOver"
+            @drop.prevent="onDrop"
+          >
+            <VueFlow
+              v-model:nodes="vueFlowNodes"
+              v-model:edges="vueFlowEdges"
+              :node-types="nodeComponentTypes"
+              :default-viewport="{ zoom: 1 }"
+              :min-zoom="0.1"
+              :max-zoom="4"
+              :zoom-on-double-click="false"
+              :pan-on-drag="true"
+              @node-click="onNodeClick"
+              @edge-click="onEdgeClick"
+              @node-double-click="onNodeDoubleClick"
+              @edge-double-click="onEdgeDoubleClick"
+              @pane-click="onPaneClick"
+              @connect="onConnect"
+              @nodes-change="onNodesChange"
+              @edges-change="onEdgesChange"
+              @pane-ready="onPaneReadyHandler"
+            >
+              <Background :pattern-color="backgroundPatternColor" :gap="20" />
+              <MiniMap position="bottom-left" />
+              <Controls position="bottom-left" :style="{ left: '10px', bottom: '120px' }" />
+            </VueFlow>
+
+            <!-- Floating action buttons -->
+            <div class="graph-actions">
+              <Button icon="pi pi-arrows-alt" size="small" severity="secondary" @click="handleFitView" v-tooltip.left="'Fit view'" />
+            </div>
+          </div>
+        </SplitterPanel>
+
+        <!-- Right Panel -->
+        <SplitterPanel v-if="showRightPanel" :size="30" :minSize="20">
+          <div class="right-panel">
+            <Tabs v-model:value="activeTab">
+              <TabList>
+                <Tab value="database"><i class="pi pi-database mr-2"></i>Database</Tab>
+                <Tab value="nodes"><i class="pi pi-sitemap mr-2"></i>Nodes</Tab>
+                <Tab value="fields"><i class="pi pi-list mr-2"></i>Fields</Tab>
+              </TabList>
+
+              <TabPanels>
+                <!-- Database Tab -->
+                <TabPanel value="database">
+                  <DatabaseBrowser />
+                </TabPanel>
+
+                <!-- Nodes Tab -->
+                <TabPanel value="nodes">
+                  <NodeTypeManager />
+                </TabPanel>
+
+                <!-- Fields Tab -->
+                <TabPanel value="fields">
+                  <FieldManager />
+                </TabPanel>
+              </TabPanels>
+            </Tabs>
+          </div>
+        </SplitterPanel>
+      </Splitter>
+    </div>
+
+    <!-- Status Bar -->
+    <div class="gde-statusbar">
+      <span :class="{ 'text-red-500': hasError }">{{ statusMessage }}</span>
+      <span class="ml-auto text-sm opacity-60">
+        Nodes: {{ vueFlowNodes.length }} | Edges: {{ vueFlowEdges.length }}
+      </span>
+    </div>
+
+    <!-- Node Editor Dialog -->
+    <Dialog
+      v-model:visible="displayEditorModal"
+      :header="currentNodeType === 'edge' ? 'Edit Edge' : 'Edit Node'"
+      modal
+      :style="{ width: '40rem', maxWidth: '90vw' }"
+      :dismissableMask="true"
+    >
+      <NodeEditor
+        :mode="editorMode"
+        :node-type="currentNodeType"
+        v-model="nodeObj"
+        @cancel="displayEditorModal = false"
+        @save="nodeEditorUpdated()"
+      />
+    </Dialog>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { ref, onMounted, computed, markRaw } from "vue";
+import { VueFlow, useVueFlow } from '@vue-flow/core'
+import { Background } from '@vue-flow/background'
+import { MiniMap } from '@vue-flow/minimap'
+import { Controls } from '@vue-flow/controls'
+import '@vue-flow/core/dist/style.css'
+import '@vue-flow/core/dist/theme-default.css'
+import '@vue-flow/controls/dist/style.css'
+import '@vue-flow/minimap/dist/style.css'
+
+import Tabs from 'primevue/tabs'
+import TabList from 'primevue/tablist'
+import Tab from 'primevue/tab'
+import TabPanels from 'primevue/tabpanels'
+import TabPanel from 'primevue/tabpanel'
+
+import { useActiveElement, useMagicKeys, whenever } from '@vueuse/core'
+import { logicAnd } from '@vueuse/math'
+
+import { useAppStore } from "./stores/app";
+import type { NodeData, EdgeData } from './services/fileService'
+
+import FileMenu from "./components/FileMenu.vue";
+import NodeEditor from "./components/NodeEditor.vue";
+import ThemeToggle from "./components/ThemeToggle.vue";
+import DatabaseBrowser from "./components/DatabaseBrowser.vue";
+import NodeTypeManager from "./components/NodeTypeManager.vue";
+import FieldManager from "./components/FieldManager.vue";
+
+// Import node components
+import DefaultNode from './components/nodes/DefaultNode.vue'
+import PersonNode from './components/nodes/PersonNode.vue'
+import OrganizationNode from './components/nodes/OrganizationNode.vue'
+import IconNode from './components/nodes/IconNode.vue'
+import ImageNode from './components/nodes/ImageNode.vue'
+import GeneralNode from './components/nodes/GeneralNode.vue'
+import TitledNode from './components/nodes/TitledNode.vue'
+
+// Node type registry for Vue Flow
+const nodeComponentTypes = {
+  default: markRaw(DefaultNode),
+  person: markRaw(PersonNode),
+  organization: markRaw(OrganizationNode),
+  icon: markRaw(IconNode),
+  image: markRaw(ImageNode),
+  general: markRaw(GeneralNode),
+  titled: markRaw(TitledNode),
 }
 
-.graph-container {
-  height: 100%;
-  width: 100%;
-  border: 1px solid rgb(var(--v-border-color));
-  position: relative;
+// App store
+const appStore = useAppStore()
+
+// Vue Flow instance
+const { fitView, screenToFlowCoordinate, setViewport, getViewport } = useVueFlow()
+
+// UI State
+const showRightPanel = ref(true)
+const activeTab = ref('database')
+const linkMode = ref(false)
+const search = ref("")
+const statusMessage = ref("Ready")
+const hasError = ref(false)
+
+// Graph State (local Vue Flow representation)
+const vueFlowNodes = ref<any[]>([])
+const vueFlowEdges = ref<any[]>([])
+
+// Refs
+const graphWrapper = ref<HTMLElement | null>(null)
+
+// Editor State
+const displayEditorModal = ref(false)
+const editorMode = ref<"new" | "update">("new")
+const currentNodeType = ref("default")
+const nodeObj = ref<Record<string, unknown>>({})
+
+// Computed
+const backgroundPatternColor = computed(() => {
+  return document.documentElement.classList.contains('gde-dark')
+    ? 'rgba(255, 255, 255, 0.1)'
+    : 'rgba(0, 0, 0, 0.1)'
+})
+
+// Methods
+function setStatus(msg: string, isError = false) {
+  statusMessage.value = msg
+  hasError.value = isError
+}
+
+function handleFitView() {
+  fitView({ padding: 0.2 })
+}
+
+function onPaneReadyHandler() {
+  fitView({ padding: 0.2 })
+}
+
+/**
+ * Get the label for a node based on its type's titleField
+ */
+function getNodeLabel(node: NodeData): string {
+  const nodeType = appStore.nodeTypesMap[node.type || 'default']
+  if (nodeType?.titleField && node.data[nodeType.titleField]) {
+    return String(node.data[nodeType.titleField])
+  }
+  // Fallback chain: label -> name -> id
+  return String(node.data.label || node.data.name || node.id)
+}
+
+/**
+ * Convert store nodes to Vue Flow format
+ */
+function loadNodesFromStore() {
+  const storeNodes = appStore.nodes
+  const positions = appStore.layout.positions
+
+  vueFlowNodes.value = storeNodes.map((node: NodeData) => {
+    const position = positions[node.id] || { x: 0, y: 0 }
+    return {
+      id: node.id,
+      type: node.type || 'default',
+      position,
+      data: {
+        ...node.data,
+        label: getNodeLabel(node),
+        color: appStore.getTypeColor(node.type || 'default')
+      }
+    }
+  })
+}
+
+/**
+ * Convert store edges to Vue Flow format
+ */
+function loadEdgesFromStore() {
+  const storeEdges = appStore.edges
+
+  vueFlowEdges.value = storeEdges.map((edge: EdgeData) => ({
+    id: edge.id,
+    source: edge.source,
+    target: edge.target,
+    sourceHandle: edge.sourceHandle || null,
+    targetHandle: edge.targetHandle || null,
+    type: edge.type || 'default',
+    data: edge.data || {}
+  }))
+}
+
+/**
+ * Save Vue Flow nodes back to store
+ */
+function saveNodesToStore() {
+  const nodes: NodeData[] = vueFlowNodes.value.map(vfNode => ({
+    id: vfNode.id,
+    type: vfNode.type || 'default',
+    data: { ...vfNode.data }
+  }))
+
+  const positions: Record<string, { x: number; y: number }> = {}
+  for (const vfNode of vueFlowNodes.value) {
+    positions[vfNode.id] = { x: vfNode.position.x, y: vfNode.position.y }
+  }
+
+  appStore.setNodes(nodes)
+  appStore.currentFile!.layout.positions = positions
+
+  // Also save the current viewport
+  const currentViewport = getViewport()
+  appStore.currentFile!.layout.viewport = {
+    x: currentViewport.x,
+    y: currentViewport.y,
+    zoom: currentViewport.zoom
+  }
+}
+
+/**
+ * Save Vue Flow edges back to store
+ */
+function saveEdgesToStore() {
+  const edges: EdgeData[] = vueFlowEdges.value.map(vfEdge => ({
+    id: vfEdge.id,
+    type: vfEdge.type || 'default',
+    source: vfEdge.source,
+    target: vfEdge.target,
+    sourceHandle: vfEdge.sourceHandle,
+    targetHandle: vfEdge.targetHandle,
+    data: vfEdge.data || {}
+  }))
+
+  appStore.setEdges(edges)
+}
+
+/**
+ * Sync Vue Flow state to store before saving
+ */
+function onBeforeSave() {
+  saveNodesToStore()
+  saveEdgesToStore()
+}
+
+/**
+ * Handle file opened event
+ */
+function onFileOpened() {
+  loadNodesFromStore()
+  loadEdgesFromStore()
+  setStatus(`Opened "${appStore.fileName}"`)
+
+  // Restore saved viewport instead of fitting to view
+  const savedViewport = appStore.layout.viewport
+  if (savedViewport && (savedViewport.x !== 0 || savedViewport.y !== 0 || savedViewport.zoom !== 1)) {
+    setTimeout(() => {
+      setViewport(savedViewport, { duration: 0 })
+    }, 100)
+  } else {
+    // If no saved viewport, fit to view
+    setTimeout(() => handleFitView(), 100)
+  }
+}
+
+/**
+ * Handle new file event
+ */
+function onNewFile() {
+  vueFlowNodes.value = []
+  vueFlowEdges.value = []
+  setStatus("New graph created")
+}
+
+/**
+ * Search nodes
+ */
+function doSearch() {
+  if (!search.value.trim()) return
+
+  const searchLower = search.value.toLowerCase()
+  const found = vueFlowNodes.value.find(n =>
+    n.id.toLowerCase().includes(searchLower) ||
+    (n.data.label && n.data.label.toLowerCase().includes(searchLower)) ||
+    (n.data.name && n.data.name.toLowerCase().includes(searchLower))
+  )
+
+  if (found) {
+    // TODO: Select and center on found node
+    setStatus(`Found: ${found.data.label || found.id}`)
+  } else {
+    setStatus(`Not found: ${search.value}`, true)
+  }
+}
+
+// Node/Edge click handlers
+let lastClickedNodeId: string | null = null
+
+function onNodeClick(event: any) {
+  if (linkMode.value && lastClickedNodeId && lastClickedNodeId !== event.node.id) {
+    // Create edge between nodes
+    const newEdge = createNewEdge(lastClickedNodeId, event.node.id)
+    vueFlowEdges.value.push(newEdge)
+    saveEdgesToStore()
+    lastClickedNodeId = null
+    linkMode.value = false
+    setStatus("Edge created")
+  } else if (linkMode.value) {
+    lastClickedNodeId = event.node.id
+    setStatus(`Select target node for edge from ${event.node.id}`)
+  }
+}
+
+function onEdgeClick(_event: any) {
+  // Select edge
+}
+
+function onNodeDoubleClick(event: any) {
+  const vfNode = vueFlowNodes.value.find(n => n.id === event.node.id)
+  if (vfNode) {
+    nodeObj.value = { id: vfNode.id, ...vfNode.data }
+    currentNodeType.value = vfNode.type || 'default'
+    editorMode.value = "update"
+    displayEditorModal.value = true
+  }
+}
+
+function onEdgeDoubleClick(event: any) {
+  const vfEdge = vueFlowEdges.value.find(e => e.id === event.edge.id)
+  if (vfEdge) {
+    nodeObj.value = { id: vfEdge.id, ...vfEdge.data }
+    currentNodeType.value = 'edge'
+    editorMode.value = "update"
+    displayEditorModal.value = true
+  }
+}
+
+function onPaneClick(_event: any) {
+  lastClickedNodeId = null
+}
+
+function onCanvasDoubleClick(event: MouseEvent) {
+  // Only create node if clicking on the pane (not on a node or edge)
+  const target = event.target as HTMLElement
+  if (!target.closest('.vue-flow__node') && !target.closest('.vue-flow__edge')) {
+    // Convert screen coordinates to flow coordinates
+    const position = screenToFlowCoordinate({
+      x: event.clientX,
+      y: event.clientY
+    })
+
+    const newNode = createNewNode('default', position)
+    vueFlowNodes.value.push(newNode)
+    saveNodesToStore()
+
+    nodeObj.value = { id: newNode.id, ...newNode.data }
+    currentNodeType.value = 'default'
+    editorMode.value = "new"
+    displayEditorModal.value = true
+
+    setStatus("Node created - edit and save")
+  }
+}
+
+function onConnect(params: any) {
+  const newEdge = createNewEdge(
+    params.source,
+    params.target,
+    params.sourceHandle,
+    params.targetHandle
+  )
+  vueFlowEdges.value.push(newEdge)
+  saveEdgesToStore()
+  setStatus("Edge connected")
+}
+
+function onNodesChange(changes: any[]) {
+  // Handle node position changes
+  for (const change of changes) {
+    if (change.type === 'position' && change.position && change.dragging === false) {
+      appStore.setNodePosition(change.id, {
+        x: change.position.x,
+        y: change.position.y
+      })
+    }
+  }
+}
+
+function onEdgesChange(_changes: any[]) {
+  // Handle edge changes
+}
+
+// Drag and drop handlers
+function onDragOver(event: DragEvent) {
+  if (event.dataTransfer) {
+    event.dataTransfer.dropEffect = 'move'
+  }
+}
+
+function onDrop(event: DragEvent) {
+  const data = event.dataTransfer?.getData('application/gde-node-type')
+  if (!data) return
+
+  const { type, label } = JSON.parse(data)
+
+  // Get the position where the node was dropped
+  const position = screenToFlowCoordinate({
+    x: event.clientX,
+    y: event.clientY
+  })
+
+  const newNode = createNewNode(type, position, { label: label || 'New Node' })
+  vueFlowNodes.value.push(newNode)
+  saveNodesToStore()
+
+  setStatus(`Created ${label || type} node`)
+}
+
+/**
+ * Create a new Vue Flow node
+ */
+function createNewNode(
+  type: string,
+  position: { x: number; y: number },
+  data: Record<string, unknown> = {}
+): any {
+  const id = `node_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`
+
+  return {
+    id,
+    type,
+    position,
+    data: {
+      label: 'New Node',
+      color: appStore.getTypeColor(type),
+      ...data
+    }
+  }
+}
+
+/**
+ * Create a new Vue Flow edge
+ */
+function createNewEdge(
+  source: string,
+  target: string,
+  sourceHandle?: string | null,
+  targetHandle?: string | null
+): any {
+  const id = `edge_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`
+
+  return {
+    id,
+    source,
+    target,
+    sourceHandle: sourceHandle || null,
+    targetHandle: targetHandle || null,
+    type: 'default',
+    data: {}
+  }
+}
+
+function nodeEditorUpdated() {
+  displayEditorModal.value = false
+
+  const nodeId = nodeObj.value.id as string
+  if (nodeId) {
+    if (currentNodeType.value === 'edge') {
+      // Update edge
+      const vfEdge = vueFlowEdges.value.find(e => e.id === nodeId)
+      if (vfEdge) {
+        vfEdge.data = { ...nodeObj.value }
+        delete vfEdge.data.id
+        vueFlowEdges.value = [...vueFlowEdges.value]
+        saveEdgesToStore()
+      }
+    } else {
+      // Update node
+      const vfNode = vueFlowNodes.value.find(n => n.id === nodeId)
+      if (vfNode) {
+        const nodeType = nodeObj.value.node_type as string || currentNodeType.value
+        vfNode.type = nodeType
+        vfNode.data = {
+          ...nodeObj.value,
+          color: appStore.getTypeColor(nodeType)
+        }
+        delete vfNode.data.id
+        vueFlowNodes.value = [...vueFlowNodes.value]
+        saveNodesToStore()
+      }
+    }
+  }
+
+  setStatus("Updated")
+}
+
+// Keyboard shortcuts
+const activeElement = useActiveElement()
+const notUsingInput = computed(() =>
+  activeElement.value?.tagName !== 'INPUT' &&
+  activeElement.value?.tagName !== 'TEXTAREA'
+)
+
+const { Delete, Backspace } = useMagicKeys()
+
+whenever(logicAnd(Delete, notUsingInput), () => {
+  // TODO: Delete selected nodes/edges
+})
+
+whenever(logicAnd(Backspace, notUsingInput), () => {
+  // TODO: Delete selected nodes/edges
+})
+
+// Note: We no longer use a deep watch on currentFile because it would trigger
+// on every position change and cause unwanted reloads. Instead, we explicitly
+// call loadNodesFromStore/loadEdgesFromStore when needed (file open, new file).
+
+// Lifecycle
+onMounted(async () => {
+  // Initialize with a new empty file
+  appStore.init()
+  setStatus("Ready")
+})
+</script>
+
+<style>
+/* Global app layout */
+.gde-app {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  background: var(--p-content-background);
+  color: var(--p-text-color);
+}
+
+/* Toolbar */
+.gde-toolbar {
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--p-content-border-color);
+  padding: 0.5rem 1rem;
+  background: var(--p-content-background);
+}
+
+/* Main content */
+.gde-content {
+  flex: 1;
   overflow: hidden;
+}
+
+/* Graph wrapper */
+.graph-wrapper {
+  height: 100%;
+  position: relative;
+  background: var(--p-content-background);
+}
+
+.graph-actions {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+/* Right panel */
+.right-panel {
+  height: 100%;
+  background: var(--p-content-background);
+  border-left: 1px solid var(--p-content-border-color);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.right-panel :deep(.p-tabs) {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.right-panel :deep(.p-tabpanels) {
+  flex: 1;
+  overflow: hidden;
+  background: var(--p-content-background);
+}
+
+.right-panel :deep(.p-tabpanel) {
+  height: 100%;
+  overflow-y: auto;
+  padding: 1rem;
+  background: var(--p-content-background);
+}
+
+/* Status bar */
+.gde-statusbar {
+  flex-shrink: 0;
+  height: 28px;
+  padding: 0 1rem;
+  display: flex;
+  align-items: center;
+  font-size: 0.8rem;
+  background: var(--p-content-background);
+  border-top: 1px solid var(--p-content-border-color);
+}
+
+/* Vue Flow theming */
+.vue-flow {
+  height: 100%;
+  background: var(--p-content-background);
 }
 
 .vue-flow__node {
   cursor: pointer;
 }
 
-.vue-flow__edge {
-  cursor: pointer;
-}
-
 .vue-flow__edge-path {
-  stroke: rgb(var(--v-theme-on-surface));
+  stroke: var(--p-text-muted-color);
   stroke-width: 2;
 }
 
 .vue-flow__edge.selected .vue-flow__edge-path {
-  stroke: rgb(var(--v-theme-primary));
+  stroke: var(--p-primary-color);
   stroke-width: 3;
 }
 
-.vue-flow__edge-label {
-  fill: rgb(var(--v-theme-secondary));
-  font-size: 12px;
-}
-
-.status {
-  position: fixed;
-  bottom: 0;
-  left: 0;
-  right: 0;
-  height: 32px;
-  background-color: rgb(var(--v-theme-surface));
-  color: rgb(var(--v-theme-on-surface));
-  border-top: 1px solid rgb(var(--v-border-color));
-  z-index: 1000;
-  display: flex;
-  align-items: center;
-  padding: 0 16px;
-}
-
-/* Vue Flow controls theming */
+/* Vue Flow controls */
 .vue-flow__controls {
-  background: rgb(var(--v-theme-surface)) !important;
-  border: 1px solid rgb(var(--v-border-color)) !important;
-  border-radius: 4px !important;
+  background: var(--p-content-background);
+  border: 1px solid var(--p-content-border-color);
+  border-radius: 6px;
+  box-shadow: 0 2px 4px rgba(0,0,0,0.1);
 }
 
 .vue-flow__controls button {
-  background: rgb(var(--v-theme-surface)) !important;
-  color: rgb(var(--v-theme-on-surface)) !important;
-  border: 1px solid rgb(var(--v-border-color)) !important;
+  background: var(--p-content-background);
+  color: var(--p-text-color);
+  border-color: var(--p-content-border-color);
 }
 
 .vue-flow__controls button:hover {
-  background: rgb(var(--v-theme-surface-variant)) !important;
-  color: rgb(var(--v-theme-on-surface)) !important;
+  background: var(--p-highlight-background);
 }
 
-.vue-flow__controls button:disabled {
-  background: rgb(var(--v-theme-surface)) !important;
-  color: rgb(var(--v-theme-on-surface-variant)) !important;
-  opacity: 0.6 !important;
+.vue-flow__controls button svg {
+  fill: var(--p-text-color);
 }
 
-/* Override Vue Flow's default button text color */
-.vue-flow__controls-button {
-  color: rgb(var(--v-theme-on-surface)) !important;
-}
-
-.vue-flow__controls .vue-flow__controls-button svg {
-  color: rgb(var(--v-theme-on-surface)) !important;
-  fill: rgb(var(--v-theme-on-surface)) !important;
-}
-
-/* Vue Flow minimap theming */
+/* Vue Flow minimap */
 .vue-flow__minimap {
-  background: rgb(var(--v-theme-surface));
-  border: 1px solid rgb(var(--v-border-color));
-  border-radius: 4px;
+  background: var(--p-content-background);
+  border: 1px solid var(--p-content-border-color);
+  border-radius: 6px;
 }
 
 .vue-flow__minimap-mask {
-  fill: rgb(var(--v-theme-primary));
-  fill-opacity: 0.2;
-  stroke: rgb(var(--v-theme-primary));
-  stroke-width: 1;
+  fill: var(--p-primary-color);
+  fill-opacity: 0.15;
 }
 
-/* Background pattern theming */
-.vue-flow__background {
-  background-color: rgb(var(--v-theme-background));
+/* Splitter styling */
+.p-splitter {
+  border: none;
+  background: transparent;
 }
 
-.vue-flow__background .vue-flow__background-pattern {
-  stroke: rgb(var(--v-border-color));
-  opacity: 0.5;
+.p-splitter-gutter {
+  background: var(--p-content-border-color);
+}
+
+.p-splitter-gutter:hover {
+  background: var(--p-primary-color);
+}
+
+/* Ensure splitter panels inherit background */
+.p-splitter-panel {
+  background: var(--p-content-background);
+}
+
+/* Dark mode explicit overrides */
+:root.gde-dark .gde-app,
+:root.gde-dark .gde-toolbar,
+:root.gde-dark .graph-wrapper,
+:root.gde-dark .right-panel,
+:root.gde-dark .gde-statusbar,
+:root.gde-dark .vue-flow,
+:root.gde-dark .vue-flow__controls,
+:root.gde-dark .vue-flow__controls button,
+:root.gde-dark .vue-flow__minimap,
+:root.gde-dark .p-splitter-panel,
+:root.gde-dark .right-panel :deep(.p-tabpanels),
+:root.gde-dark .right-panel :deep(.p-tabpanel) {
+  background: #1f1f1f;
+}
+
+:root.gde-dark .gde-toolbar,
+:root.gde-dark .gde-statusbar,
+:root.gde-dark .right-panel,
+:root.gde-dark .vue-flow__controls,
+:root.gde-dark .vue-flow__minimap {
+  border-color: #383838;
+}
+
+:root.gde-dark .p-splitter-gutter {
+  background: #383838;
+}
+
+/* Vue Flow node overrides - remove default white background */
+:root.gde-dark .vue-flow__node,
+:root.gde-dark .vue-flow__node-default,
+:root.gde-dark .vue-flow__node-input,
+:root.gde-dark .vue-flow__node-output,
+.vue-flow__node,
+.vue-flow__node-default,
+.vue-flow__node-input,
+.vue-flow__node-output {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  padding: 0 !important;
 }
 </style>
-
-<template>
-  <v-app>
-    <v-app-bar>
-      <template v-slot:prepend>
-        <v-app-bar-nav-icon :icon="mdiGraph"></v-app-bar-nav-icon>
-
-        <v-btn class="ms-2" title="New graph" :icon="mdiFilePlus" @click="newGraph()"></v-btn>
-        <v-btn class="ms-2" title="Load graph" :icon="mdiBookOpenBlankVariantOutline" @click="loadGraph()"></v-btn>
-        <v-btn class="ms-2" title="Save graph" :icon="mdiContentSave" @click="saveGraph()"></v-btn>
-
-        <v-spacer />
-        <v-text-field label="Graph" v-model="graphName" style="min-width: 12vw;" class="mt-6" variant="outlined" density="compact"></v-text-field>
-        <v-spacer />
-        <v-btn class="ms-2" :icon="mdiOpenInNew" title="Open node/edge detail view window" @click="openDetailWindow()"></v-btn>
-        <v-btn class="ms-2" title="Save SVG" :icon="mdiDownloadCircleOutline" @click="saveSVG"></v-btn>
-        <v-text-field v-model="search" label="Search" style="min-width: 12vw;" class="mt-6" @keydown.enter.prevent="doSearch()" variant="outlined" density="compact"></v-text-field>
-        <v-btn class="ms-2" title="Search" :icon="mdiMagnify" @click="doSearch()"></v-btn>
-      </template>
-
-      <template v-slot:append>
-        <ThemeToggle class="me-2" />
-        <v-switch class="pt-6 pe-4 ms-2" v-model="linkMode" label="Link mode" title="Toggle link mode (L)" color="orange" density="compact" inset flat />
-      </template>
-    </v-app-bar>
-
-    <v-main>
-      <div id="graph-div" ref="graphDiv" @click="debugClick" @dblclick="debugDoubleClick" @wheel="debugWheel">
-    <VueFlow
-      v-model:nodes="vueFlowNodes"
-      v-model:edges="vueFlowEdges"
-      :node-types="nodeTypes"
-      class="graph-container"
-      :default-viewport="{ zoom: 1 }"
-      :min-zoom="0.1"
-      :max-zoom="4"
-      :zoom-on-double-click="false"
-      @node-click="onNodeClick"
-      @edge-click="onEdgeClick"
-      @node-double-click="onNodeDoubleClick"
-      @edge-double-click="onEdgeDoubleClick"
-      @pane-click="onPaneClick"
-      @pane-double-click="onPaneDoubleClick"
-      @connect="onConnect"
-      @nodes-change="onNodesChange"
-      @edges-change="onEdgesChange"
-      @pane-ready="onPaneReadyHandler"
-    >
-      <!-- Background pattern -->
-      <Background :pattern-color="backgroundPatternColor" :gap="20" />
-      
-      <!-- Minimap -->
-      <MiniMap />
-      
-      <!-- Controls -->
-      <Controls />
-      
-      <!-- Control Panel -->
-      <Panel position="top-left">
-        <div class="controls-panel">
-          <v-btn
-            size="small"
-            color="primary"
-            @click="handleFitView"
-            class="mb-2"
-          >
-            Fit View
-          </v-btn>
-          <v-btn
-            size="small"
-            :color="linkMode ? 'orange' : 'default'"
-            @click="linkMode = !linkMode"
-            class="mb-2"
-          >
-            {{ linkMode ? 'Exit Link' : 'Link Mode' }}
-          </v-btn>
-        </div>
-      </Panel>
-    </VueFlow>
-  </div>
-
-  <v-dialog id="nodeEditor" tabindex="-1" v-model="displayEditorModal" retain-focus width="auto" scrollable>
-    <NodeEditor
-      :mode="editorMode"
-      :node-type="currentNodeType"
-      v-model="nodeObj"
-      @cancel="displayEditorModal = false"
-      @save="nodeEditorUpdated()"
-    />
-  </v-dialog>
-
-      <div class="status" :class="{ 'text-error': hasError }">
-        {{ statusMessage }}
-      </div>
-
-      <ConfigurationPanel />
-    </v-main>
-  </v-app>
-</template>
-
-<script setup lang="ts">
-import axios from "axios";
-import { ref, onMounted, computed, nextTick } from "vue";
-import { VueFlow, Panel, useVueFlow } from '@vue-flow/core'
-import { Background } from '@vue-flow/background'
-import { MiniMap } from '@vue-flow/minimap'
-import { Controls } from '@vue-flow/controls'
-import { useTheme } from 'vuetify'
-import '@vue-flow/core/dist/style.css'
-import '@vue-flow/core/dist/theme-default.css'
-import '@vue-flow/controls/dist/style.css'
-import '@vue-flow/minimap/dist/style.css'
-
-import { useActiveElement, useMagicKeys, whenever } from '@vueuse/core'
-import { logicAnd } from '@vueuse/math'
-
-import {
-  mdiGraph, mdiFilePlus, mdiMagnify, mdiBookOpenBlankVariantOutline,
-  mdiContentSave, mdiOpenInNew, mdiDownloadCircleOutline
-} from '@mdi/js'
-
-import { useAppStore } from "./stores/app.ts";
-import NodeEditor from "./components/NodeEditor.vue";
-import ConfigurationPanel from "./components/ConfigurationPanel.vue";
-import ThemeToggle from "./components/ThemeToggle.vue";
-
-import { 
-  convertNodesToVueFlow, 
-  convertEdgesToVueFlow,
-  convertVueFlowNodesToVNG,
-  convertVueFlowEdgesToVNG,
-  createNewVueFlowNode,
-  createNewVueFlowEdge
-} from './vueflow_utils'
-import { GDENode } from "./node_utils.ts"
-import { nodeTypes } from './components/nodes'
-
-const store = useAppStore()
-const theme = useTheme()
-const search = ref("")
-const statusMessage = ref("Status")
-const hasError = ref(false)
-
-const displayEditorModal = ref(false)
-
-const graphName = ref("untitled")
-const graphDiv = ref(null)
-const detailWindow = ref(null)
-
-const editorMode = ref("")
-const selectedNodeId = ref<string>("")
-const selectedEdgeId = ref<string>("")
-const currentNodeType = ref("")
-
-const nodeObj = ref<GDENode>()
-
-const linkMode = ref(false)
-const newLinkFrom = ref("")
-const newLinkTo = ref("")
-
-// Vue Flow instance
-const { fitView, screenToFlowCoordinate, onPaneReady } = useVueFlow()
-
-// Debug Vue Flow initialization
-onPaneReady(() => {
-  console.log('Vue Flow pane ready')
-})
-
-// Original v-network-graph data structures for compatibility
-const nodes = ref<Record<string, GDENode>>({})
-const edges = ref<Record<string, GDENode>>({})
-const layouts = ref({ nodes: {} })
-
-// Store position for new nodes
-const newNodePosition = ref<{x: number, y: number} | null>(null)
-
-// Store handle information for new edges
-const newEdgeHandles = ref<{sourceHandle: string | null, targetHandle: string | null} | null>(null)
-
-// Vue Flow data structures
-const vueFlowNodes = ref([])
-const vueFlowEdges = ref([])
-
-// Theme-aware computed properties
-const backgroundPatternColor = computed(() => {
-  return theme.global.name.value === 'light' ? '#e0e0e0' : '#404040'
-})
-
-// Keyboard handling
-const activeElement = useActiveElement()
-const notUsingInput = computed(() =>
-  activeElement.value?.tagName !== 'INPUT'
-  && activeElement.value?.tagName !== 'TEXTAREA',
-)
-
-const keys = useMagicKeys()
-const lKey = keys['l']
-const delKey = keys['Delete']
-const shiftKey = keys['Shift']
-const shiftDel = keys['Shift+Delete']
-const escKey = keys['Escape']
-
-// Keyboard shortcuts
-whenever(logicAnd(lKey, notUsingInput), () => {
-  if (!displayEditorModal.value) {
-    linkMode.value = !linkMode.value
-  }
-})
-
-whenever(delKey, () => {
-  if (!shiftKey.value) {
-    deleteNodeFromGraph()
-  }
-})
-
-whenever(shiftDel, async () => {
-  let isSuccessful = await deleteNodeFromDB()
-  if (isSuccessful === true) {
-    deleteNodeFromGraph()
-  }
-})
-
-whenever(escKey, () => {
-  if (linkMode.value) {
-    linkMode.value = false
-    newLinkFrom.value = ""
-    newLinkTo.value = ""
-    statusMessage.value = "Link mode cancelled"
-  }
-})
-
-onMounted(async () => {
-  await store.loadNodeTypes()
-  await store.loadCollectionsConfig()
-  await store.loadDBInfo()
-});
-
-// Vue Flow event handlers
-const onNodeClick = (event: any) => {
-  const nodeId = event.node.id
-  selectedNodeId.value = nodeId
-  selectedEdgeId.value = ""
-  
-  if (linkMode.value === false) {
-    if (isDetailWindowPresent()) {
-      const data = nodes.value[nodeId]
-      if (data) {
-        const nodeData = { ...data, _key: nodeId }
-        detailWindow.value.postMessage(
-          JSON.stringify({ event: 'show-node', data: nodeData }),
-          import.meta.env.VITE_WEBSITE_BASE_URL
-        )
-      }
-    }
-    return;
-  }
-
-  // Link mode handling
-  if (newLinkFrom.value === "") {
-    newLinkFrom.value = nodeId
-    statusMessage.value = `Link from: ${nodeId}. Click target node.`
-  } else if (newLinkTo.value === "") {
-    newLinkTo.value = nodeId
-    showNodeEditor('new', 'edge', null, null)
-  }
-}
-
-const onEdgeClick = (event: any) => {
-  selectedEdgeId.value = event.edge.id
-  selectedNodeId.value = ""
-}
-
-const onNodeDoubleClick = (event: any) => {
-  const nodeId = event.node.id
-  const nodeData = nodes.value[nodeId]
-  if (nodeData) {
-    showNodeEditor('update', 'node', null, nodeData)
-  }
-}
-
-const onEdgeDoubleClick = (event: any) => {
-  const edgeId = event.edge.id
-  const edgeData = edges.value[edgeId]
-  if (edgeData) {
-    showNodeEditor('update', 'edge', null, edgeData)
-  }
-}
-
-const onPaneClick = (event: any) => {
-  console.log('Pane clicked', event)
-  selectedNodeId.value = ""
-  selectedEdgeId.value = ""
-  if (linkMode.value === true) {
-    newLinkFrom.value = ""
-    newLinkTo.value = ""
-    statusMessage.value = "Link cancelled"
-  }
-}
-
-const onPaneReadyHandler = () => {
-  console.log('Pane ready event fired')
-  statusMessage.value = 'Vue Flow ready - Testing event handlers...'
-}
-
-// Debug functions to test if events reach the container
-const debugClick = (event: any) => {
-  console.log('DIV click detected', event.target)
-  statusMessage.value = 'DIV click detected'
-}
-
-const debugDoubleClick = (event: any) => {
-  console.log('DIV double-click detected', event.target)
-  statusMessage.value = 'Double-click detected - creating node'
-  
-  // Check if the double-click is on the pane (not on a node or edge)
-  if (event.target.classList.contains('vue-flow__pane')) {
-    const position = screenToFlowCoordinate({
-      x: event.clientX,
-      y: event.clientY
-    })
-    showNodeEditor('new', 'node', position)
-  }
-}
-
-const debugWheel = (event: any) => {
-  console.log('DIV wheel detected', event)
-  statusMessage.value = 'DIV wheel detected'
-}
-
-const onPaneDoubleClick = (event: any) => {
-  console.log('Pane double-clicked', event)
-  statusMessage.value = 'Double-click detected - creating node'
-  const position = screenToFlowCoordinate({
-    x: event.clientX,
-    y: event.clientY
-  })
-  showNodeEditor('new', 'node', position)
-}
-
-const onConnect = (connection: any) => {
-  console.log('Connection created:', connection)
-  console.log('Source handle:', connection.sourceHandle)
-  console.log('Target handle:', connection.targetHandle)
-  statusMessage.value = 'Connection detected - creating edge'
-  
-  // Set the connection details for edge creation
-  newLinkFrom.value = connection.source
-  newLinkTo.value = connection.target
-  
-  // Store handle information
-  newEdgeHandles.value = {
-    sourceHandle: connection.sourceHandle,
-    targetHandle: connection.targetHandle
-  }
-  
-  // Open the edge editor dialog  
-  showNodeEditor('new', 'edge', null, null)
-}
-
-const onNodesChange = (changes: any) => {
-  // Handle node position updates
-  changes.forEach((change: any) => {
-    if (change.type === 'position' && change.position) {
-      const nodeId = change.id
-      if (layouts.value.nodes[nodeId]) {
-        layouts.value.nodes[nodeId] = change.position
-      }
-    }
-  })
-}
-
-const onEdgesChange = (changes: any) => {
-  // Handle edge changes if needed
-}
-
-// Utility functions
-const isDetailWindowPresent = () => {
-  if (detailWindow.value && detailWindow.value.closed)
-    detailWindow.value = null
-  return detailWindow.value != null
-}
-
-const handleFitView = () => {
-  if (vueFlowNodes.value.length > 0) {
-    fitView({ padding: 0.1, includeHiddenNodes: false, duration: 300 })
-  } else {
-    statusMessage.value = 'No nodes to fit in view'
-  }
-}
-
-
-const syncToVueFlow = () => {
-  vueFlowNodes.value = convertNodesToVueFlow(nodes.value, layouts.value.nodes)
-  vueFlowEdges.value = convertEdgesToVueFlow(edges.value)
-}
-
-const syncFromVueFlow = () => {
-  const { nodes: convertedNodes, layouts: convertedLayouts } = convertVueFlowNodesToVNG(vueFlowNodes.value)
-  const convertedEdges = convertVueFlowEdgesToVNG(vueFlowEdges.value)
-  
-  nodes.value = convertedNodes
-  edges.value = convertedEdges
-  layouts.value.nodes = convertedLayouts
-}
-
-// Node/Edge management
-const deleteNodeFromDB = async (): Promise<boolean> => {
-  hasError.value = false
-
-  const nodeId = selectedNodeId.value || selectedEdgeId.value
-  if (!nodeId) return false
-
-  const url = import.meta.env.VITE_API_BASE_URL + '/items/' + nodeId
-  
-  try {
-    const response = await axios.delete(url)
-    if (response.status !== 204) {
-      hasError.value = true
-      statusMessage.value = "Error deleting node '" + nodeId + "'"
-      return false
-    }
-
-    statusMessage.value = "Node '" + nodeId + "' deleted"
-    return true
-  } catch (error) {
-    hasError.value = true
-    statusMessage.value = '[' + error.response.status + ' - ' + error.response.statusText + '] ' +
-      error.response.data.detail
-    return false
-  }
-}
-
-const deleteNodeFromGraph = () => {
-  const nodeId = selectedNodeId.value
-  const edgeId = selectedEdgeId.value
-
-  if (nodeId && nodes.value[nodeId]) {
-    delete nodes.value[nodeId]
-    delete layouts.value.nodes[nodeId]
-    // Remove associated edges
-    Object.keys(edges.value).forEach(edgeKey => {
-      const edge = edges.value[edgeKey]
-      if (edge.source === nodeId || edge.target === nodeId) {
-        delete edges.value[edgeKey]
-      }
-    })
-    syncToVueFlow()
-  } else if (edgeId && edges.value[edgeId]) {
-    delete edges.value[edgeId]
-    syncToVueFlow()
-  }
-}
-
-const showNodeEditor = (
-  mode: 'new' | 'update',
-  nodeType: 'node' | 'edge',
-  position: any = null,
-  data: GDENode | null = null
-) => {
-  editorMode.value = mode
-  currentNodeType.value = nodeType
-  
-  // Store position for new nodes
-  if (mode === 'new' && nodeType === 'node' && position) {
-    newNodePosition.value = position
-  }
-
-  if (mode === 'new') {
-    if (nodeType === 'node') {
-      nodeObj.value = new GDENode({ _id: "" })
-    } else if (nodeType === 'edge') {
-      const linkKey = 'links/' + newLinkFrom.value.replace('/', ':') + '-' + newLinkTo.value.replace('/', ':')
-      nodeObj.value = new GDENode({
-        _id: linkKey,
-        source: newLinkFrom.value,
-        target: newLinkTo.value,
-      })
-    }
-  } else if (mode === 'update') {
-    nodeObj.value = data
-  }
-
-  displayEditorModal.value = true
-}
-
-const nodeEditorUpdated = () => {
-  if (editorMode.value === 'new') {
-    if (currentNodeType.value === 'node') {
-      addNewNode()
-    } else if (currentNodeType.value === 'edge') {
-      addNewEdge()
-    }
-  } else if (editorMode.value === 'update') {
-    updateNode()
-  }
-}
-
-const addNewNode = () => {
-  displayEditorModal.value = false
-  
-  const nodeId = nodeObj.value._id
-  nodes.value[nodeId] = nodeObj.value
-  
-  // Use position from double-click or default
-  const position = newNodePosition.value || { x: 10, y: 10 }
-  layouts.value.nodes[nodeId] = position
-  newNodePosition.value = null // Clear stored position
-  
-  syncToVueFlow()
-  statusMessage.value = "New node '" + nodeId + "' added"
-}
-
-const addNewEdge = () => {
-  displayEditorModal.value = false
-  
-  const edgeId = nodeObj.value._id
-  const edgeData = nodeObj.value
-  
-  // Add handle information if available
-  if (newEdgeHandles.value) {
-    edgeData.sourceHandle = newEdgeHandles.value.sourceHandle
-    edgeData.targetHandle = newEdgeHandles.value.targetHandle
-  }
-  
-  edges.value[edgeId] = edgeData
-  
-  syncToVueFlow()
-  
-  newLinkFrom.value = ""
-  newLinkTo.value = ""
-  linkMode.value = false
-  newEdgeHandles.value = null // Clear stored handles
-  statusMessage.value = "New edge '" + edgeId + "' added"
-}
-
-const updateNode = () => {
-  const nodeId = nodeObj.value._id
-  
-  if (currentNodeType.value === 'node') {
-    nodes.value[nodeId] = nodeObj.value
-  } else {
-    edges.value[nodeId] = nodeObj.value
-  }
-  
-  syncToVueFlow()
-  displayEditorModal.value = false
-  statusMessage.value = "Node '" + nodeId + "' updated"
-}
-
-// Graph operations
-const newGraph = () => {
-  graphName.value = 'New Graph'
-  nodes.value = {}
-  edges.value = {}
-  layouts.value = { nodes: {} }
-  syncToVueFlow()
-  statusMessage.value = 'New graph'
-}
-
-const saveGraph = () => {
-  hasError.value = false
-  statusMessage.value = 'Sending request'
-
-  const url = import.meta.env.VITE_API_BASE_URL + '/user-graphs'
-  const postData = {
-    graph_name: graphName.value,
-    edges: Object.keys(edges.value),
-    layout: layouts.value
-  }
-
-  axios.post(url, postData).then(response => {
-    statusMessage.value = '[' + response.status + ' - ' + response.statusText + '] ' + response.data
-  }).catch(error => {
-    hasError.value = true
-    statusMessage.value = '[' + error.response.status + ' - ' + error.response.statusText + '] ' +
-      error.response.data.detail
-  })
-}
-
-const loadGraph = () => {
-  hasError.value = false
-  statusMessage.value = 'Sending request'
-
-  const url = import.meta.env.VITE_API_BASE_URL + '/user-graphs/' + graphName.value
-
-  axios.get(url).then(response => {
-    // Convert loaded data to GDENode instances
-    Object.keys(response.data.nodes).forEach((key: string) => {
-      nodes.value[key] = new GDENode(response.data.nodes[key])
-    })
-    Object.keys(response.data.edges).forEach((key: string) => {
-      edges.value[key] = new GDENode(response.data.edges[key])
-    })
-
-    layouts.value = response.data.layouts
-    syncToVueFlow()
-    
-    // Auto-fit view after loading nodes
-    nextTick(() => {
-      setTimeout(() => {
-        fitView()
-      }, 100)
-    })
-    
-    statusMessage.value = '[' + response.status + ' - ' + response.statusText + '] Graph loaded'
-  }).catch(error => {
-    hasError.value = true
-    statusMessage.value = '[' + error.response.status + ' - ' + error.response.statusText + '] ' +
-      error.response.data.detail
-  })
-}
-
-const openDetailWindow = () => {
-  if (isDetailWindowPresent()) return
-  
-  const url = import.meta.env.VITE_WEBSITE_BASE_URL + '/detail'
-  detailWindow.value = window.open(url, "gde_detail")
-}
-
-const saveSVG = async () => {
-  // This would need to be implemented with Vue Flow's export functionality
-  statusMessage.value = "SVG export not yet implemented for Vue Flow"
-}
-
-const doSearch = async () => {
-  try {
-    const url = import.meta.env.VITE_API_BASE_URL + '/items/' + search.value
-    const response = await axios.get(url)
-    
-    const searchedNode = new GDENode(response.data)
-    nodes.value[searchedNode._id] = searchedNode
-    layouts.value.nodes[searchedNode._id] = { x: 0, y: 0 }
-    
-    syncToVueFlow()
-    statusMessage.value = search.value + ' node loaded'
-    hasError.value = false
-  } catch (error) {
-    statusMessage.value = 'Error fetching node ' + search.value + ' - ' + error.response.statusText
-    hasError.value = true
-  }
-}
-</script>

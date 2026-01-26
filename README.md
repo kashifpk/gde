@@ -1,202 +1,211 @@
-# Graph Data Explorer (GDE)
+# Graph Data Explorer (GDE) 2.0
 
-A full-stack application for creating and exploring data graphs, with workflow execution capabilities. The project is structured with separate frontend and backend applications.
+A visual graph editor for creating, exploring, and managing data graphs. GDE uses file-based storage for graphs (`.gde.json` files) and can connect to external databases for data exploration.
+
+## Key Features
+
+- **File-based Storage**: Graphs are saved as JSON files on your local machine using the browser's File System Access API
+- **Visual Graph Editor**: Create and connect nodes with an intuitive drag-and-drop interface
+- **Multiple Node Types**: Person, Organization, Document, Event, Location, and more
+- **Database Adapters**: Connect to PostgreSQL (and more coming) to explore external data
+- **Dark/Light Theme**: Toggle between themes for comfortable viewing
+- **Keyboard Shortcuts**: Quick access to common operations
 
 ## Architecture
 
-- **Frontend**: Vue 3 SPA with Vuetify 3 UI components (port 3333)
-- **Backend**: FastAPI pure API server (port 8000)
-- **Database**: ArangoDB graph database (port 8529)
+```
+┌─────────────────────────────────────────────────────────────┐
+│                         Frontend                             │
+│  ┌──────────┐  ┌──────────┐  ┌──────────────────────────┐  │
+│  │ Vue Flow │  │  Stores  │  │   File Manager           │  │
+│  │  Graph   │  │  (Pinia) │  │  - Browser File API      │  │
+│  │          │  │          │  │  - localStorage prefs    │  │
+│  └──────────┘  └──────────┘  └──────────────────────────┘  │
+└─────────────────────────────────────────────────────────────┘
+                              │
+                              ▼
+┌─────────────────────────────────────────────────────────────┐
+│                    Backend (optional)                        │
+│  ┌──────────────────────┐  ┌────────────────────────────┐  │
+│  │   Health Check API   │  │  Database Adapters API     │  │
+│  │                      │  │  - PostgreSQL              │  │
+│  └──────────────────────┘  └────────────────────────────┘  │
+└─────────────────────────────────────────────────────────────┘
+```
 
-## Prerequisites
+- **Frontend**: Vue 3 SPA with PrimeVue components and Vue Flow for graph visualization (port 3333)
+- **Backend**: FastAPI server providing database adapter endpoints (port 7777) - *optional for basic usage*
 
-### Required Software
+## Quick Start
 
-- **Python 3.13+** with [uv](https://docs.astral.sh/uv/) package manager
+### Prerequisites
+
 - **Node.js 20+** with [bun](https://bun.sh/) package manager
-- **ArangoDB 3.11+**
+- **Python 3.13+** with [uv](https://docs.astral.sh/uv/) (only needed for database adapters)
 
-### Install Prerequisites
-
-1. **Install uv (Python package manager)**:
-
-   ```bash
-   curl -LsSf https://astral.sh/uv/install.sh | sh
-   ```
-
-2. **Install bun (JavaScript package manager)**:
-
-   ```bash
-   curl -fsSL https://bun.sh/install | bash
-   ```
-
-3. **Install ArangoDB**:
-
-   **macOS (Homebrew)**:
-
-   ```bash
-   brew install arangodb
-   ```
-
-   **Ubuntu/Debian**:
-
-   ```bash
-   curl -OL https://download.arangodb.com/arangodb311/DEBIAN/Release.key
-   sudo apt-key add Release.key
-   echo 'deb https://download.arangodb.com/arangodb311/DEBIAN/ /' | sudo tee /etc/apt/sources.list.d/arangodb.list
-   sudo apt-get update
-   sudo apt-get install arangodb3
-   ```
-
-   **Or use Docker**:
-
-   ```bash
-   docker run -p 8529:8529 -e ARANGO_ROOT_PASSWORD=dev_password arangodb:3.11
-   ```
-
-## Setup Instructions
-
-### 1. Database Setup
-
-Start ArangoDB and create the database:
+### Installation
 
 ```bash
-# Start ArangoDB (if installed locally)
-arangod
+# Clone the repository
+git clone <repository-url>
+cd gde
 
-# Or start with Docker
-docker run -d --name arangodb -p 8529:8529 -e ARANGO_ROOT_PASSWORD=dev_password arangodb:3.11
-```
-
-Access ArangoDB web interface at <http://localhost:8529> and:
-
-1. Login with username `root` and password `dev_password` (or your chosen password)
-2. Create a new database called `gde_dev`
-
-### 2. Environment Configuration
-
-Create environment files for both backend and frontend:
-
-**Backend Environment:**
-```bash
-cd backend
-cp .env.example .env
-```
-
-Edit `backend/.env` with your configuration:
-```bash
-ENVIRONMENT=development
-WEBSITE_BASE_URL=http://localhost:3333
-
-# Database configuration
-DB_HOSTS=http://localhost:8529
-DB_NAME=gde_dev
-DB_USERNAME=root
-DB_PASSWORD=dev_password
-
-# Add other backend-specific variables as needed
-```
-
-**Frontend Environment:**
-```bash
+# Install frontend dependencies
 cd frontend
-cp .env.example .env
-```
-
-Edit `frontend/.env` with your configuration:
-```bash
-# API configuration
-VITE_API_BASE_URL=http://localhost:8000
-
-# App configuration
-VITE_APP_TITLE=Graph Data Explorer
-
-# Note: All frontend env vars must be prefixed with VITE_
-```
-
-### 3. Backend Setup
-
-```bash
-cd backend
-
-# Install dependencies
-uv sync
-
-# Initialize database (if needed)
-uv run gde --help  # Check available CLI commands
-```
-
-### 4. Frontend Setup
-
-```bash
-cd frontend
-
-# Install dependencies
 bun install
-```
 
-## Running the Application
-
-You'll need **3 separate terminal windows/tabs**:
-
-### Terminal 1: Database
-
-```bash
-# If using local ArangoDB
-arangod
-
-# If using Docker
-docker start arangodb  # if container already exists
-# or
-docker run -d --name arangodb -p 8529:8529 -e ARANGO_ROOT_PASSWORD=dev_password arangodb:3.11
-```
-
-### Terminal 2: Backend API Server
-
-```bash
-cd backend
-fastapi dev --host localhost --port 8000 app.py
-```
-
-The backend API will be available at: <http://localhost:8000>
-
-### Terminal 3: Frontend Development Server
-
-```bash
-cd frontend
+# Start the development server
 bun run dev
 ```
 
-The frontend application will be available at: <http://localhost:3333>
+The application will be available at: **http://localhost:3333**
 
-## Accessing the Application
+### Optional: Backend for Database Adapters
 
-- **Frontend**: <http://localhost:3333>
-- **Backend API**: <http://localhost:8000> (API documentation at /docs)
-- **ArangoDB Web Interface**: <http://localhost:8529>
+If you want to connect to external databases (PostgreSQL, etc.):
 
-## Development Workflow
+```bash
+cd backend
+uv sync
+uv run uvicorn gde.main:app --reload --port 7777
+```
 
-### Testing
+## Usage Guide
+
+### Creating a New Graph
+
+1. The application starts with an empty graph
+2. **Double-click** on the canvas to create a new node
+3. Edit the node properties in the dialog that appears
+4. Click **Save** to confirm
+
+### Working with Nodes
+
+| Action | How To |
+|--------|--------|
+| Create node | Double-click on empty canvas |
+| Create node (specific type) | Drag from **Nodes** panel on the right |
+| Edit node | Double-click on a node |
+| Move node | Click and drag the node |
+| Delete node | Select node and press `Delete` or `Backspace` |
+
+### Working with Edges (Connections)
+
+| Action | How To |
+|--------|--------|
+| Create edge | Drag from a node's handle to another node's handle |
+| Create edge (link mode) | Click **Link** button, click source node, then click target node |
+| Edit edge | Double-click on an edge |
+| Delete edge | Select edge and press `Delete` or `Backspace` |
+
+### Keyboard Shortcuts
+
+| Shortcut | Action |
+|----------|--------|
+| `Ctrl+N` / `Cmd+N` | New file |
+| `Ctrl+O` / `Cmd+O` | Open file |
+| `Ctrl+S` / `Cmd+S` | Save file |
+| `Ctrl+Shift+S` / `Cmd+Shift+S` | Save file as |
+| `Delete` / `Backspace` | Delete selected nodes/edges |
+
+### File Operations
+
+- **New**: Creates an empty graph (prompts to save if there are unsaved changes)
+- **Open**: Opens a `.gde.json` file from your computer
+- **Save**: Saves the current graph (uses File System Access API on supported browsers)
+- **Save As**: Saves the graph with a new name/location
+
+The filename and unsaved indicator (`*`) are shown in the toolbar.
+
+### Navigation
+
+| Action | How To |
+|--------|--------|
+| Pan | Click and drag on empty canvas |
+| Zoom | Mouse scroll wheel |
+| Fit to view | Click the **Fit View** button (arrows icon) |
+| Minimap | Use the minimap in the bottom-left corner |
+
+### Right Panel Tabs
+
+1. **Database**: Connect to external databases and browse their data
+2. **Nodes**: Drag node types onto the canvas to create nodes
+3. **Fields**: Field management (coming soon)
+
+### Node Types
+
+GDE comes with built-in node types:
+
+| Type | Icon | Description |
+|------|------|-------------|
+| Default | Circle | Basic node with a label |
+| Person | User | People with name, email, phone |
+| Organization | Building | Companies with name, industry, website |
+| Location | Map marker | Places with address, coordinates |
+| Event | Calendar | Events with date and description |
+| Document | File | Documents with title, content, author |
+| Titled | Bookmark | Nodes with title bar |
+| Icon | Star | Icon-based display |
+| Image | Image | Image-based display |
+
+### GDE File Format
+
+Graphs are saved as `.gde.json` files with the following structure:
+
+```json
+{
+  "gde": {
+    "version": "2.0",
+    "name": "My Graph",
+    "created": "2024-01-01T00:00:00.000Z",
+    "modified": "2024-01-01T00:00:00.000Z"
+  },
+  "nodes": [...],
+  "edges": [...],
+  "layout": {
+    "viewport": { "x": 0, "y": 0, "zoom": 1 },
+    "positions": { "node_id": { "x": 100, "y": 200 } }
+  },
+  "nodeTypes": [],
+  "edgeTypes": [],
+  "connections": [],
+  "settings": {}
+}
+```
+
+## Development
+
+### Running Tests
 
 **Backend tests**:
-
 ```bash
 cd backend
 uv run pytest
 ```
 
 **Frontend tests**:
-
 ```bash
 cd frontend
 bun test
 ```
 
+### Building for Production
+
+**Frontend**:
+```bash
+cd frontend
+bun run build
+```
+
+**Backend**:
+```bash
+cd backend
+uv build
+```
+
 ### Code Quality
 
-**Backend linting and formatting**:
-
+**Backend**:
 ```bash
 cd backend
 uv run ruff check gde/          # Linting
@@ -204,58 +213,37 @@ uv run ruff format gde/         # Formatting
 uv run basedpyright             # Type checking
 ```
 
-**Frontend linting**:
+## Database Adapters
 
-```bash
-cd frontend
-bun run lint    # If configured
-```
+GDE can connect to external databases to explore and import data. Currently supported:
 
-### Building for Production
+- **PostgreSQL**: Full support for tables, relationships, and queries
 
-**Backend**:
+To use database adapters:
 
-```bash
-cd backend
-uv build
-```
-
-**Frontend**:
-
-```bash
-cd frontend
-bun run build
-```
-
-## Node Types
-
-There are two types of node-types:
-
-1. **Data node types**: JSON-defined schemas for creating graph data items (e.g., Person). These are defined in ArangoDB and allow adding fields according to node type when creating node/edge objects.
-
-2. **Code node types**: Used in workflow execution with database references to node schemas so the UI can display proper fields and code can work with Pydantic/Arango models.
+1. Start the backend server (see Quick Start)
+2. Go to the **Database** tab in the right panel
+3. Click **Add Connection** and configure your database
+4. Browse tables and drag records onto the canvas
 
 ## Troubleshooting
 
 ### Common Issues
 
-1. **Backend fails to start**: Check that ArangoDB is running and the database exists
-2. **Frontend can't connect to API**: Ensure backend is running on port 8000
-3. **Database connection issues**: Verify `.env` file database configuration
-4. **Dependency issues**: Try `uv sync` (backend) or `bun install` (frontend)
+1. **File save doesn't work**: Some browsers don't support the File System Access API. Use "Save As" which falls back to downloading the file.
 
-### Port Conflicts
+2. **Frontend can't connect to backend**: Ensure the backend is running on port 7777. The backend is optional for basic graph editing.
 
-If you have port conflicts, you can change the ports:
+3. **Changes not persisted**: Make sure to save your file before closing. The `*` indicator shows unsaved changes.
 
-- **Backend**: Change `--port 8000` to another port in the uvicorn command
-- **Frontend**: Change port in `vite.config.js` or use `bun run dev --port 3334`
-- **ArangoDB**: Use Docker with `-p 8530:8529` to map to a different host port
+### Browser Compatibility
 
-### Database Reset
+GDE works best in modern browsers that support the File System Access API:
+- Chrome/Edge 86+
+- Opera 72+
 
-To reset the database:
+For other browsers, file save will use the download fallback.
 
-1. Drop the `gde_dev` database in ArangoDB web interface
-2. Recreate it
-3. Restart the backend server to reinitialize schemas
+## License
+
+[Add your license here]

@@ -6,18 +6,32 @@
  * component to convert to the appropriate type.
  */
 
+.field-view {
+  padding: 0.5rem 0.75rem;
+  border: 1px solid transparent;
+  border-radius: var(--p-border-radius);
+  cursor: pointer;
+  min-height: 2.5rem;
+  display: flex;
+  align-items: center;
+}
 
+.field-view:hover {
+  background-color: var(--p-surface-100);
+}
 
-
+.field-input {
+  width: 100%;
+}
 </style>
 
 <template>
 
-    <div v-if="displayMode=='view'" @click="switchToEditMode()">
-      {{ fieldValue }}
+    <div v-if="displayMode=='view'" @click="switchToEditMode()" class="field-view">
+      {{ fieldValue || '(empty)' }}
     </div>
 
-    <div v-if="displayMode=='edit'">
+    <div v-if="displayMode=='edit'" class="field-edit">
       <template v-if="props.contentType=='json'">
         <Codemirror
           v-model="fieldValue"
@@ -27,27 +41,30 @@
         />
       </template>
       <template v-if="props.contentType=='checkbox'">
-        <input type="checkbox"
+        <Checkbox
           v-model="fieldValue"
           @update:model-value="$emit('update:modelValue', fieldValue)"
-           />
+          :binary="true"
+        />
       </template>
       <template v-if="supportedFields.includes($props.contentType) && !fieldsWithSpecialControls.includes($props.contentType)">
-        <v-text-field v-if="props.choices.length == 0"
-          density="compact"
+        <InputText
+          v-if="props.choices.length == 0"
           ref="inputFieldRef"
           v-model="fieldValue"
           @input="$emit('update:modelValue', fieldValue)"
-          @focusin="onFocus()"
-          @focusout="onFocusLost()"
-          />
+          @focus="onFocus()"
+          @blur="onFocusLost()"
+          class="field-input"
+        />
 
-        <v-select v-if="props.choices.length > 0"
-          density="compact"
+        <Select
+          v-if="props.choices.length > 0"
           v-model="fieldValue"
-          :items="$props.choices"
-          @update:model-value="$emit('update:modelValue', fieldValue)">
-        </v-select>
+          :options="$props.choices"
+          @update:model-value="$emit('update:modelValue', fieldValue)"
+          class="field-input"
+        />
       </template>
     </div>
 
@@ -120,8 +137,13 @@
     displayMode.value = 'edit'
     await nextTick()
     // console.log(inputFieldRef.value)
-    if (inputFieldRef.value != null)
-      inputFieldRef.value.focus()
+    if (inputFieldRef.value != null) {
+      // PrimeVue InputText exposes $el for the native input
+      const inputEl = inputFieldRef.value.$el || inputFieldRef.value
+      if (inputEl && inputEl.focus) {
+        inputEl.focus()
+      }
+    }
   }
 
   const onFocusLost = () => {

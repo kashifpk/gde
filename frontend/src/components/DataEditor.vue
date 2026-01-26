@@ -5,10 +5,10 @@
 </style>
 
 <template>
-  <v-container fluid v-if="props.fields.length > 0">
-    <v-row no-gutters v-for="field in fields">
-      <v-col cols="2">{{ field.label || field.name }}</v-col>
-      <v-col>
+  <div v-if="props.fields.length > 0" class="data-editor">
+    <div v-for="field in fields" :key="field.name" class="grid align-items-center mb-2">
+      <div class="col-3 font-medium">{{ field.label || field.name }}</div>
+      <div class="col-9">
         <Field
           :content-type="fieldsByKey[field.name].content_type"
           v-model="fieldsData[field.name]"
@@ -16,9 +16,9 @@
           :initial-mode="props.initialMode"
           :required="field.required || false"
           :choices="field.choices || []" />
-      </v-col>
-    </v-row>
-  </v-container>
+      </div>
+    </div>
+  </div>
 </template>
 
 <script setup lang="ts">
@@ -58,7 +58,7 @@
           if (field.data_type == "object") {
             fieldsData.value[field.name] = JSON.stringify(props.modelValue[field.name], null, 2)
           } else {
-            fieldsData.value[field.name] = props.modelValue[field.name]
+            fieldsData.value[field.name] = props.modelValue[field.name] ?? ''
           }
 
           let newField = {...field}
@@ -84,7 +84,7 @@
         // console.log("Fields By Key", fieldsByKey)
       }
     },
-    { deep: true }
+    { deep: true, immediate: true }
   )
 
   onMounted(() => {

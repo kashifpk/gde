@@ -1,44 +1,55 @@
 <template>
-  <v-btn
+  <Button
     :icon="themeIcon"
-    variant="text"
-    size="small"
+    text
+    rounded
     @click="toggleTheme"
-    :title="themeTooltip"
+    v-tooltip.bottom="themeTooltip"
+    class="theme-toggle-btn"
   />
 </template>
 
 <script setup>
-import { computed, onMounted } from 'vue'
-import { useTheme } from 'vuetify'
-import { mdiWeatherSunny, mdiMoonWaningCrescent } from '@mdi/js'
+import { ref, computed, onMounted } from 'vue'
 
-const theme = useTheme()
 const THEME_STORAGE_KEY = 'gde-theme-preference'
+const isDark = ref(false)
 
 const toggleTheme = () => {
-  const newTheme = theme.global.name.value === 'light' ? 'dark' : 'light'
-  theme.change(newTheme)
-  // Save theme preference to localStorage
-  localStorage.setItem(THEME_STORAGE_KEY, newTheme)
+  isDark.value = !isDark.value
+  applyTheme()
+  localStorage.setItem(THEME_STORAGE_KEY, isDark.value ? 'dark' : 'light')
+}
+
+const applyTheme = () => {
+  document.documentElement.classList.toggle('gde-dark', isDark.value)
 }
 
 const loadSavedTheme = () => {
-  const savedTheme = localStorage.getItem(THEME_STORAGE_KEY)
-  if (savedTheme && (savedTheme === 'light' || savedTheme === 'dark')) {
-    theme.change(savedTheme)
-  }
+  const saved = localStorage.getItem(THEME_STORAGE_KEY)
+  isDark.value = saved === 'dark' ||
+    (!saved && window.matchMedia('(prefers-color-scheme: dark)').matches)
+  applyTheme()
 }
 
 const themeIcon = computed(() => {
-  return theme.global.name.value === 'light' ? mdiWeatherSunny : mdiMoonWaningCrescent
+  return isDark.value ? 'pi pi-sun' : 'pi pi-moon'
 })
 
 const themeTooltip = computed(() => {
-  return theme.global.name.value === 'light' ? 'Switch to dark mode' : 'Switch to light mode'
+  return isDark.value ? 'Switch to light mode' : 'Switch to dark mode'
 })
+
+// Expose isDark for other components to access theme state
+defineExpose({ isDark })
 
 onMounted(() => {
   loadSavedTheme()
 })
 </script>
+
+<style scoped>
+.theme-toggle-btn {
+  color: var(--p-text-color);
+}
+</style>

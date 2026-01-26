@@ -181,3 +181,6 @@ frontend/.env
 
 # Docker local dependencies
 backend/deps/
+
+# Claude work directory
+.claude-work/
