@@ -6,10 +6,8 @@
   >
     <!-- Icon circle -->
     <div class="icon-circle" :style="circleStyle">
-      <div 
-        class="icon-display"
-        v-html="data.displayValue"
-      />
+      <i v-if="data.icon" :class="data.icon" class="icon-display" />
+      <i v-else class="pi pi-star icon-display" />
     </div>
     
     <!-- Icon label -->
@@ -34,11 +32,9 @@ import type { NodeProps } from '@vue-flow/core'
 
 interface Props extends NodeProps {
   data: {
-    gdeNode: any
     label: string
     color: string
-    displayType: string
-    displayValue: string
+    icon?: string
   }
 }
 
@@ -67,7 +63,7 @@ const handles = [
 .vue-flow__node-icon {
   position: relative;
   border-radius: 50%;
-  border: 1px solid #607d8b;
+  border: 1px solid var(--gde-node-border);
   background: transparent;
   padding: 0;
   width: 70px;
@@ -88,7 +84,7 @@ const handles = [
   width: 66px;
   height: 66px;
   border-radius: 50%;
-  border: 2px solid #455a64;
+  border: 2px solid var(--gde-node-border);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -97,13 +93,9 @@ const handles = [
 }
 
 .icon-display {
-  font-family: 'Material Icons';
-  font-size: 28px;
+  font-size: 26px;
   color: #ffffff;
   user-select: none;
-  display: flex;
-  align-items: center;
-  justify-content: center;
 }
 
 .icon-label {
@@ -111,7 +103,7 @@ const handles = [
   bottom: -25px;
   left: 50%;
   transform: translateX(-50%);
-  color: #607d8b;
+  color: var(--gde-label-color);
   font-size: 11px;
   font-weight: 500;
   white-space: nowrap;
@@ -119,7 +111,7 @@ const handles = [
   overflow: hidden;
   text-overflow: ellipsis;
   pointer-events: none;
-  background: rgba(0, 0, 0, 0.8);
+  background: var(--gde-label-bg);
   padding: 2px 6px;
   border-radius: 4px;
 }
@@ -127,8 +119,8 @@ const handles = [
 .vue-flow__handle {
   width: 8px;
   height: 8px;
-  background: #607d8b;
-  border: 1px solid #455a64;
+  background: var(--gde-handle-bg);
+  border: 1px solid var(--gde-handle-border);
 }
 
 .vue-flow__handle:hover {

@@ -5,15 +5,7 @@
   >
     <!-- Background circle -->
     <div class="node-circle" :style="circleStyle">
-      <!-- Profile image if available -->
-      <img
-        v-if="data.displayType === 'image' && data.displayValue"
-        :src="data.displayValue"
-        class="node-image"
-        alt="Person photo"
-      />
-      <!-- Default person icon -->
-      <i v-else class="pi pi-user node-icon"></i>
+      <i class="pi pi-user node-icon"></i>
     </div>
 
     <!-- Person name label -->
@@ -38,11 +30,8 @@ import type { NodeProps } from '@vue-flow/core'
 
 interface Props extends NodeProps {
   data: {
-    gdeNode: any
     label: string
     color: string
-    displayType: string
-    displayValue: string
   }
 }
 
@@ -119,8 +108,8 @@ const handles = [
   overflow: hidden;
   text-overflow: ellipsis;
   pointer-events: none;
-  background: rgba(0, 0, 0, 0.7);
-  color: #fff;
+  background: var(--gde-label-bg);
+  color: var(--gde-label-color);
   padding: 2px 6px;
   border-radius: 4px;
 }
@@ -128,8 +117,8 @@ const handles = [
 .vue-flow__handle {
   width: 8px;
   height: 8px;
-  background: #555;
-  border: 1px solid #333;
+  background: var(--gde-handle-bg);
+  border: 1px solid var(--gde-handle-border);
 }
 
 .vue-flow__handle:hover {

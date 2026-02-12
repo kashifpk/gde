@@ -26,8 +26,8 @@ import type { NodeProps } from '@vue-flow/core'
 
 interface Props extends NodeProps {
   data: {
-    gdeNode: any
-    content: string
+    label: string
+    content?: string
     color?: string
   }
 }
@@ -35,9 +35,9 @@ interface Props extends NodeProps {
 const props = defineProps<Props>()
 
 const nodeStyle = computed(() => ({
-  borderColor: props.selected ? '#ff6b6b' : '#555',
+  borderColor: props.selected ? '#ff6b6b' : undefined,
   borderWidth: props.selected ? '2px' : '1px',
-  backgroundColor: props.data.color || '#2a2a2a'
+  backgroundColor: props.data.color || undefined
 }))
 
 // Define connection handles
@@ -53,8 +53,8 @@ const handles = [
 .vue-flow__node-general {
   position: relative;
   border-radius: 8px;
-  border: 1px solid #555;
-  background: #2a2a2a;
+  border: 1px solid var(--gde-node-border);
+  background: var(--gde-node-bg);
   padding: 12px;
   min-width: 120px;
   min-height: 60px;
@@ -68,7 +68,7 @@ const handles = [
 }
 
 .node-content {
-  color: #dddddd;
+  color: var(--gde-node-text);
   font-size: 14px;
   line-height: 1.4;
   word-wrap: break-word;
@@ -84,7 +84,7 @@ const handles = [
 .node-content :deep(h5),
 .node-content :deep(h6) {
   margin: 0.5em 0;
-  color: #ffffff;
+  font-weight: 600;
 }
 
 .node-content :deep(p) {
@@ -92,11 +92,11 @@ const handles = [
 }
 
 .node-content :deep(strong) {
-  color: #ffffff;
+  font-weight: 600;
 }
 
 .node-content :deep(em) {
-  color: #cccccc;
+  color: var(--gde-node-text-muted);
 }
 
 .node-content :deep(a) {
@@ -107,8 +107,8 @@ const handles = [
 .vue-flow__handle {
   width: 8px;
   height: 8px;
-  background: #555;
-  border: 1px solid #333;
+  background: var(--gde-handle-bg);
+  border: 1px solid var(--gde-handle-border);
 }
 
 .vue-flow__handle:hover {

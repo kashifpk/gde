@@ -39,11 +39,13 @@ import type { NodeProps } from '@vue-flow/core'
 
 interface Props extends NodeProps {
   data: {
-    gdeNode: any
     label: string
     color: string
-    displayType: string
-    displayValue: string
+    organization_type?: string
+    industry?: string
+    sector?: string
+    location?: string
+    address?: string
   }
 }
 
@@ -56,11 +58,11 @@ const nodeStyle = computed(() => ({
 }))
 
 const orgData = computed(() => {
-  const gdeNode = props.data.gdeNode
+  const d = props.data || {}
   return {
-    type: gdeNode.organization_type || gdeNode.type || '',
-    industry: gdeNode.industry || gdeNode.sector || '',
-    location: gdeNode.location || gdeNode.address || ''
+    type: d.organization_type || '',
+    industry: d.industry || d.sector || '',
+    location: d.location || d.address || ''
   }
 })
 
@@ -78,7 +80,7 @@ const handles = [
   position: relative;
   border-radius: 6px;
   border: 1px solid #9c27b0;
-  background: rgba(156, 39, 176, 0.1);
+  background: color-mix(in srgb, var(--gde-node-bg) 85%, #9c27b0);
   padding: 10px;
   min-width: 120px;
   min-height: 80px;
@@ -124,7 +126,7 @@ const handles = [
 
 .org-type,
 .org-industry {
-  color: #666;
+  color: var(--gde-node-text-muted);
   font-size: 10px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -142,8 +144,8 @@ const handles = [
 .vue-flow__handle {
   width: 8px;
   height: 8px;
-  background: #9c27b0;
-  border: 1px solid #7b1fa2;
+  background: var(--gde-handle-bg);
+  border: 1px solid var(--gde-handle-border);
 }
 
 .vue-flow__handle:hover {

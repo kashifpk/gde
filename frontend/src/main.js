@@ -28,6 +28,7 @@ import Splitter from 'primevue/splitter'
 import SplitterPanel from 'primevue/splitterpanel'
 import Password from 'primevue/password'
 import InputNumber from 'primevue/inputnumber'
+import Textarea from 'primevue/textarea'
 
 import App from './App.vue'
 import router from './router'
@@ -77,6 +78,7 @@ app.component('Splitter', Splitter)
 app.component('SplitterPanel', SplitterPanel)
 app.component('Password', Password)
 app.component('InputNumber', InputNumber)
+app.component('Textarea', Textarea)
 
 // Register directives
 app.directive('tooltip', Tooltip)

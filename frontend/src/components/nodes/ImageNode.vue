@@ -6,17 +6,18 @@
   >
     <!-- Image container -->
     <div class="image-container" :style="containerStyle">
-      <img 
-        :src="data.displayValue"
-        :alt="data.label"
+      <img
+        v-if="data.imageUrl && !imageError"
+        :src="data.imageUrl"
+        :alt="data.alt || data.label"
         class="node-image"
         @error="onImageError"
         @load="onImageLoad"
       />
-      
-      <!-- Fallback when image fails to load -->
-      <div v-if="imageError" class="image-fallback">
-        🖼️
+
+      <!-- Fallback when no image or load fails -->
+      <div v-else class="image-fallback">
+        <i class="pi pi-image"></i>
       </div>
     </div>
     
@@ -42,11 +43,10 @@ import type { NodeProps } from '@vue-flow/core'
 
 interface Props extends NodeProps {
   data: {
-    gdeNode: any
     label: string
     color: string
-    displayType: string
-    displayValue: string
+    imageUrl?: string
+    alt?: string
   }
 }
 
@@ -83,8 +83,8 @@ const handles = [
 .vue-flow__node-image {
   position: relative;
   border-radius: 8px;
-  border: 1px solid #795548;
-  background: rgba(121, 85, 72, 0.1);
+  border: 1px solid var(--gde-node-border);
+  background: var(--gde-node-bg);
   padding: 4px;
   width: 80px;
   height: 80px;
@@ -105,12 +105,12 @@ const handles = [
   width: 64px;
   height: 48px;
   border-radius: 6px;
-  border: 1px solid #5d4037;
+  border: 1px solid var(--gde-node-border);
   overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: #3e2723;
+  background: var(--gde-node-bg-elevated);
   margin-bottom: 4px;
 }
 
@@ -122,13 +122,13 @@ const handles = [
 }
 
 .image-fallback {
-  font-size: 24px;
-  color: #795548;
+  font-size: 22px;
+  color: var(--gde-node-text-muted);
   user-select: none;
 }
 
 .image-label {
-  color: #795548;
+  color: var(--gde-node-text);
   font-size: 10px;
   font-weight: 500;
   text-align: center;
@@ -142,8 +142,8 @@ const handles = [
 .vue-flow__handle {
   width: 8px;
   height: 8px;
-  background: #795548;
-  border: 1px solid #5d4037;
+  background: var(--gde-handle-bg);
+  border: 1px solid var(--gde-handle-border);
 }
 
 .vue-flow__handle:hover {

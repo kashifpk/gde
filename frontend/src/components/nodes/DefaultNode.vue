@@ -6,25 +6,8 @@
   >
     <!-- Background circle -->
     <div class="node-circle" :style="circleStyle">
-      
-      <!-- Icon display -->
-      <div 
-        v-if="data.displayType === 'icon'" 
-        class="node-icon"
-        v-html="data.displayValue"
-      />
-      
-      <!-- Image display -->
-      <img 
-        v-else-if="data.displayType === 'image'" 
-        :src="data.displayValue"
-        class="node-image"
-        alt="Node image"
-      />
-      
-      <!-- Text/default display -->
-      <div v-else class="node-text">
-        {{ data.label.charAt(0).toUpperCase() }}
+      <div class="node-text">
+        {{ data.label?.charAt(0)?.toUpperCase() || '?' }}
       </div>
     </div>
     
@@ -50,11 +33,8 @@ import type { NodeProps } from '@vue-flow/core'
 
 interface Props extends NodeProps {
   data: {
-    gdeNode: any
     label: string
     color: string
-    displayType: string
-    displayValue: string
   }
 }
 
@@ -83,7 +63,7 @@ const handles = [
 .vue-flow__node-default {
   position: relative;
   border-radius: 50%;
-  border: 1px solid #555;
+  border: 1px solid var(--gde-node-border);
   background: transparent;
   padding: 0;
   width: 60px;
@@ -104,7 +84,7 @@ const handles = [
   width: 56px;
   height: 56px;
   border-radius: 50%;
-  border: 1px solid #cccccc;
+  border: 1px solid var(--gde-node-border);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -116,7 +96,7 @@ const handles = [
 .node-icon {
   font-family: 'Material Icons';
   font-size: 22px;
-  color: #dddddd;
+  color: #fff;
   user-select: none;
 }
 
@@ -130,7 +110,7 @@ const handles = [
 .node-text {
   font-size: 18px;
   font-weight: bold;
-  color: #dddddd;
+  color: #fff;
   user-select: none;
 }
 
@@ -139,14 +119,14 @@ const handles = [
   bottom: -25px;
   left: 50%;
   transform: translateX(-50%);
-  color: #fff;
+  color: var(--gde-label-color);
   font-size: 12px;
   white-space: nowrap;
   max-width: 120px;
   overflow: hidden;
   text-overflow: ellipsis;
   pointer-events: none;
-  background: rgba(0, 0, 0, 0.7);
+  background: var(--gde-label-bg);
   padding: 2px 6px;
   border-radius: 4px;
 }
@@ -154,8 +134,8 @@ const handles = [
 .vue-flow__handle {
   width: 8px;
   height: 8px;
-  background: #555;
-  border: 1px solid #333;
+  background: var(--gde-handle-bg);
+  border: 1px solid var(--gde-handle-border);
 }
 
 .vue-flow__handle:hover {

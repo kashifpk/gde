@@ -91,12 +91,25 @@
           <div class="right-panel">
             <Tabs v-model:value="activeTab">
               <TabList>
+                <Tab value="details"><i class="pi pi-eye mr-2"></i>Details</Tab>
                 <Tab value="database"><i class="pi pi-database mr-2"></i>Database</Tab>
                 <Tab value="nodes"><i class="pi pi-sitemap mr-2"></i>Nodes</Tab>
                 <Tab value="fields"><i class="pi pi-list mr-2"></i>Fields</Tab>
               </TabList>
 
               <TabPanels>
+                <!-- Details Tab -->
+                <TabPanel value="details">
+                  <DetailPanel
+                    :selected-node="selectedNode"
+                    :selected-edge="selectedEdge"
+                    :node-type-def="selectedNodeType"
+                    :edge-type-def="selectedEdgeType"
+                    :nodes="vueFlowNodes"
+                    @edit="onDetailEdit"
+                  />
+                </TabPanel>
+
                 <!-- Database Tab -->
                 <TabPanel value="database">
                   <DatabaseBrowser />
@@ -166,7 +179,7 @@ import { useActiveElement, useMagicKeys, whenever } from '@vueuse/core'
 import { logicAnd } from '@vueuse/math'
 
 import { useAppStore } from "./stores/app";
-import type { NodeData, EdgeData } from './services/fileService'
+import type { NodeData, EdgeData, NodeTypeDefinition, EdgeTypeDefinition } from './services/fileService'
 
 import FileMenu from "./components/FileMenu.vue";
 import NodeEditor from "./components/NodeEditor.vue";
@@ -174,6 +187,7 @@ import ThemeToggle from "./components/ThemeToggle.vue";
 import DatabaseBrowser from "./components/DatabaseBrowser.vue";
 import NodeTypeManager from "./components/NodeTypeManager.vue";
 import FieldManager from "./components/FieldManager.vue";
+import DetailPanel from "./components/DetailPanel.vue";
 
 // Import node components
 import DefaultNode from './components/nodes/DefaultNode.vue'
@@ -203,7 +217,7 @@ const { fitView, screenToFlowCoordinate, setViewport, getViewport } = useVueFlow
 
 // UI State
 const showRightPanel = ref(true)
-const activeTab = ref('database')
+const activeTab = ref('details')
 const linkMode = ref(false)
 const search = ref("")
 const statusMessage = ref("Ready")
@@ -221,6 +235,24 @@ const displayEditorModal = ref(false)
 const editorMode = ref<"new" | "update">("new")
 const currentNodeType = ref("default")
 const nodeObj = ref<Record<string, unknown>>({})
+
+// Selection State
+const selectedNodeId = ref<string | null>(null)
+const selectedEdgeId = ref<string | null>(null)
+
+const selectedNode = computed(() =>
+  selectedNodeId.value ? vueFlowNodes.value.find(n => n.id === selectedNodeId.value) ?? null : null
+)
+const selectedEdge = computed(() =>
+  selectedEdgeId.value ? vueFlowEdges.value.find(e => e.id === selectedEdgeId.value) ?? null : null
+)
+const selectedNodeType = computed<NodeTypeDefinition | null>(() =>
+  selectedNode.value ? appStore.nodeTypesMap[selectedNode.value.type || 'default'] ?? null : null
+)
+const selectedEdgeType = computed<EdgeTypeDefinition | null>(() => {
+  if (!selectedEdge.value) return null
+  return appStore.edgeTypes.find(et => et.id === (selectedEdge.value!.type || 'default')) ?? null
+})
 
 // Computed
 const backgroundPatternColor = computed(() => {
@@ -283,15 +315,21 @@ function loadNodesFromStore() {
 function loadEdgesFromStore() {
   const storeEdges = appStore.edges
 
-  vueFlowEdges.value = storeEdges.map((edge: EdgeData) => ({
-    id: edge.id,
-    source: edge.source,
-    target: edge.target,
-    sourceHandle: edge.sourceHandle || null,
-    targetHandle: edge.targetHandle || null,
-    type: edge.type || 'default',
-    data: edge.data || {}
-  }))
+  vueFlowEdges.value = storeEdges.map((edge: EdgeData) => {
+    const data = { ...(edge.data || {}) }
+    const label = data.label as string | undefined
+    delete data.label
+    return {
+      id: edge.id,
+      source: edge.source,
+      target: edge.target,
+      sourceHandle: edge.sourceHandle || null,
+      targetHandle: edge.targetHandle || null,
+      type: edge.type || 'default',
+      label: label || undefined,
+      data
+    }
+  })
 }
 
 /**
@@ -325,15 +363,22 @@ function saveNodesToStore() {
  * Save Vue Flow edges back to store
  */
 function saveEdgesToStore() {
-  const edges: EdgeData[] = vueFlowEdges.value.map(vfEdge => ({
-    id: vfEdge.id,
-    type: vfEdge.type || 'default',
-    source: vfEdge.source,
-    target: vfEdge.target,
-    sourceHandle: vfEdge.sourceHandle,
-    targetHandle: vfEdge.targetHandle,
-    data: vfEdge.data || {}
-  }))
+  const edges: EdgeData[] = vueFlowEdges.value.map(vfEdge => {
+    const data = { ...(vfEdge.data || {}) }
+    // Persist label into data so it survives save/load round-trip
+    if (vfEdge.label) {
+      data.label = vfEdge.label
+    }
+    return {
+      id: vfEdge.id,
+      type: vfEdge.type || 'default',
+      source: vfEdge.source,
+      target: vfEdge.target,
+      sourceHandle: vfEdge.sourceHandle,
+      targetHandle: vfEdge.targetHandle,
+      data
+    }
+  })
 
   appStore.setEdges(edges)
 }
@@ -350,6 +395,8 @@ function onBeforeSave() {
  * Handle file opened event
  */
 function onFileOpened() {
+  selectedNodeId.value = null
+  selectedEdgeId.value = null
   loadNodesFromStore()
   loadEdgesFromStore()
   setStatus(`Opened "${appStore.fileName}"`)
@@ -370,6 +417,8 @@ function onFileOpened() {
  * Handle new file event
  */
 function onNewFile() {
+  selectedNodeId.value = null
+  selectedEdgeId.value = null
   vueFlowNodes.value = []
   vueFlowEdges.value = []
   setStatus("New graph created")
@@ -389,7 +438,10 @@ function doSearch() {
   )
 
   if (found) {
-    // TODO: Select and center on found node
+    selectedNodeId.value = found.id
+    selectedEdgeId.value = null
+    activeTab.value = 'details'
+    fitView({ nodes: [found.id], padding: 0.5, duration: 300 })
     setStatus(`Found: ${found.data.label || found.id}`)
   } else {
     setStatus(`Not found: ${search.value}`, true)
@@ -411,11 +463,17 @@ function onNodeClick(event: any) {
   } else if (linkMode.value) {
     lastClickedNodeId = event.node.id
     setStatus(`Select target node for edge from ${event.node.id}`)
+  } else {
+    selectedNodeId.value = event.node.id
+    selectedEdgeId.value = null
+    activeTab.value = 'details'
   }
 }
 
-function onEdgeClick(_event: any) {
-  // Select edge
+function onEdgeClick(event: any) {
+  selectedEdgeId.value = event.edge.id
+  selectedNodeId.value = null
+  activeTab.value = 'details'
 }
 
 function onNodeDoubleClick(event: any) {
@@ -431,7 +489,7 @@ function onNodeDoubleClick(event: any) {
 function onEdgeDoubleClick(event: any) {
   const vfEdge = vueFlowEdges.value.find(e => e.id === event.edge.id)
   if (vfEdge) {
-    nodeObj.value = { id: vfEdge.id, ...vfEdge.data }
+    nodeObj.value = { id: vfEdge.id, ...vfEdge.data, label: vfEdge.label || '', type: vfEdge.type || 'default' }
     currentNodeType.value = 'edge'
     editorMode.value = "update"
     displayEditorModal.value = true
@@ -440,6 +498,8 @@ function onEdgeDoubleClick(event: any) {
 
 function onPaneClick(_event: any) {
   lastClickedNodeId = null
+  selectedNodeId.value = null
+  selectedEdgeId.value = null
 }
 
 function onCanvasDoubleClick(event: MouseEvent) {
@@ -563,6 +623,22 @@ function createNewEdge(
   }
 }
 
+function onDetailEdit() {
+  if (selectedNode.value) {
+    const vfNode = selectedNode.value
+    nodeObj.value = { id: vfNode.id, ...vfNode.data }
+    currentNodeType.value = vfNode.type || 'default'
+    editorMode.value = "update"
+    displayEditorModal.value = true
+  } else if (selectedEdge.value) {
+    const vfEdge = selectedEdge.value
+    nodeObj.value = { id: vfEdge.id, ...vfEdge.data, label: vfEdge.label || '', type: vfEdge.type || 'default' }
+    currentNodeType.value = 'edge'
+    editorMode.value = "update"
+    displayEditorModal.value = true
+  }
+}
+
 function nodeEditorUpdated() {
   displayEditorModal.value = false
 
@@ -572,8 +648,16 @@ function nodeEditorUpdated() {
       // Update edge
       const vfEdge = vueFlowEdges.value.find(e => e.id === nodeId)
       if (vfEdge) {
-        vfEdge.data = { ...nodeObj.value }
-        delete vfEdge.data.id
+        const edgeData = { ...nodeObj.value }
+        delete edgeData.id
+        // Extract Vue Flow top-level properties from data
+        if (edgeData.type) {
+          vfEdge.type = edgeData.type as string
+          delete edgeData.type
+        }
+        vfEdge.label = (edgeData.label as string) || undefined
+        delete edgeData.label
+        vfEdge.data = edgeData
         vueFlowEdges.value = [...vueFlowEdges.value]
         saveEdgesToStore()
       }
@@ -588,6 +672,11 @@ function nodeEditorUpdated() {
           color: appStore.getTypeColor(nodeType)
         }
         delete vfNode.data.id
+        // Recalculate label from titleField
+        const typeDef = appStore.nodeTypesMap[nodeType]
+        if (typeDef?.titleField && vfNode.data[typeDef.titleField]) {
+          vfNode.data.label = String(vfNode.data[typeDef.titleField])
+        }
         vueFlowNodes.value = [...vueFlowNodes.value]
         saveNodesToStore()
       }
@@ -606,13 +695,26 @@ const notUsingInput = computed(() =>
 
 const { Delete, Backspace } = useMagicKeys()
 
-whenever(logicAnd(Delete, notUsingInput), () => {
-  // TODO: Delete selected nodes/edges
-})
+function deleteSelected() {
+  if (selectedNodeId.value) {
+    const nodeId = selectedNodeId.value
+    vueFlowNodes.value = vueFlowNodes.value.filter(n => n.id !== nodeId)
+    vueFlowEdges.value = vueFlowEdges.value.filter(e => e.source !== nodeId && e.target !== nodeId)
+    selectedNodeId.value = null
+    saveNodesToStore()
+    saveEdgesToStore()
+    setStatus("Node deleted")
+  } else if (selectedEdgeId.value) {
+    const edgeId = selectedEdgeId.value
+    vueFlowEdges.value = vueFlowEdges.value.filter(e => e.id !== edgeId)
+    selectedEdgeId.value = null
+    saveEdgesToStore()
+    setStatus("Edge deleted")
+  }
+}
 
-whenever(logicAnd(Backspace, notUsingInput), () => {
-  // TODO: Delete selected nodes/edges
-})
+whenever(logicAnd(Delete, notUsingInput), deleteSelected)
+whenever(logicAnd(Backspace, notUsingInput), deleteSelected)
 
 // Note: We no longer use a deep watch on currentFile because it would trigger
 // on every position change and cause unwanted reloads. Instead, we explicitly
@@ -627,6 +729,31 @@ onMounted(async () => {
 </script>
 
 <style>
+/* GDE node/edge theme variables */
+:root {
+  --gde-label-bg: rgba(255, 255, 255, 0.88);
+  --gde-label-color: #333;
+  --gde-node-bg: #f5f5f5;
+  --gde-node-bg-elevated: #e8e8e8;
+  --gde-node-text: #333;
+  --gde-node-text-muted: #666;
+  --gde-node-border: #bbb;
+  --gde-handle-bg: #999;
+  --gde-handle-border: #777;
+}
+
+:root.gde-dark {
+  --gde-label-bg: rgba(0, 0, 0, 0.72);
+  --gde-label-color: #eee;
+  --gde-node-bg: #2a2a2a;
+  --gde-node-bg-elevated: #404040;
+  --gde-node-text: #ddd;
+  --gde-node-text-muted: #999;
+  --gde-node-border: #555;
+  --gde-handle-bg: #555;
+  --gde-handle-border: #333;
+}
+
 /* Global app layout */
 .gde-app {
   display: flex;
@@ -725,6 +852,14 @@ onMounted(async () => {
 .vue-flow__edge.selected .vue-flow__edge-path {
   stroke: var(--p-primary-color);
   stroke-width: 3;
+}
+
+.vue-flow__edge-textbg {
+  fill: var(--gde-label-bg);
+}
+
+.vue-flow__edge-text {
+  fill: var(--gde-label-color);
 }
 
 /* Vue Flow controls */
