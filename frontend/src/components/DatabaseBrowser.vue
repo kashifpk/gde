@@ -26,55 +26,23 @@
           <span class="flex-1">{{ conn.name }}</span>
           <i class="pi pi-circle-fill text-xs" :class="conn.healthy ? 'text-green-500' : 'text-red-500'"></i>
           <Button
+            icon="pi pi-search"
+            text
+            size="small"
+            severity="secondary"
+            class="ml-1 browse-btn"
+            @click.stop="openExplorer(conn)"
+            v-tooltip="'Browse'"
+          />
+          <Button
             icon="pi pi-times"
             text
             size="small"
             severity="secondary"
-            class="ml-2 disconnect-btn"
+            class="ml-1 disconnect-btn"
             @click.stop="disconnectConnection(conn.name)"
             v-tooltip="'Disconnect'"
           />
-        </div>
-      </div>
-    </div>
-
-    <!-- Entities Section -->
-    <div v-if="activeConnection" class="section mt-4">
-      <div class="section-header">
-        <span class="font-semibold">Tables</span>
-        <Button icon="pi pi-refresh" text size="small" @click="refreshEntities" :loading="loadingEntities" />
-      </div>
-
-      <div v-if="entities.length === 0 && !loadingEntities" class="empty-state small">
-        <p class="text-sm opacity-60">No tables found</p>
-      </div>
-
-      <div v-else class="entity-list">
-        <div
-          v-for="entity in entities"
-          :key="entity"
-          class="entity-item"
-          :class="{ active: selectedEntity === entity }"
-          @click="selectEntity(entity)"
-        >
-          <i class="pi pi-table mr-2 opacity-60"></i>
-          <span>{{ entity }}</span>
-        </div>
-      </div>
-    </div>
-
-    <!-- Entity Structure Section -->
-    <div v-if="selectedEntity && entityStructure" class="section mt-4">
-      <div class="section-header">
-        <span class="font-semibold">{{ selectedEntity }}</span>
-        <Button icon="pi pi-table" text size="small" @click="showDataPreview = true" v-tooltip="'View data'" />
-      </div>
-
-      <div class="field-list">
-        <div v-for="field in entityStructure.fields" :key="field.name" class="field-item">
-          <i v-if="isPrimaryKey(field.name)" class="pi pi-key text-yellow-500 mr-2"></i>
-          <span class="field-name">{{ field.name }}</span>
-          <span class="field-type">{{ field.type }}</span>
         </div>
       </div>
     </div>
@@ -169,29 +137,106 @@
       </template>
     </Dialog>
 
-    <!-- Data Preview Dialog -->
-    <Dialog v-model:visible="showDataPreview" :header="selectedEntity || 'Data'" modal :style="{ width: '50rem', maxWidth: '90vw' }">
-      <DataTable :value="previewData" :loading="loadingPreview" scrollable scrollHeight="400px" size="small" stripedRows>
-        <Column v-for="col in previewColumns" :key="col" :field="col" :header="col" style="min-width: 120px" />
-        <Column header="" style="width: 3rem" frozen alignFrozen="right">
-          <template #body="{ data: record }">
-            <Button
-              icon="pi pi-plus-circle"
-              text
-              size="small"
-              severity="success"
-              v-tooltip.left="'Add to canvas'"
-              @click="addRecordToCanvas(record)"
-            />
-          </template>
-        </Column>
-      </DataTable>
-      <template #footer>
-        <div class="flex justify-content-between align-items-center w-full">
-          <span class="text-sm opacity-60">{{ previewData.length }} of {{ previewTotalCount ?? '?' }} records</span>
-          <Button label="Close" @click="showDataPreview = false" />
+    <!-- Database Explorer Modal -->
+    <Dialog
+      v-model:visible="showExplorer"
+      :header="activeConnection?.name || 'Database Explorer'"
+      modal
+      maximizable
+      :style="{ width: '80vw', maxWidth: '95vw' }"
+    >
+      <div class="explorer-content">
+        <!-- Left sidebar: table list -->
+        <div class="explorer-sidebar">
+          <div class="p-2">
+            <IconField>
+              <InputIcon class="pi pi-search" />
+              <InputText v-model="entityFilter" placeholder="Filter tables..." class="w-full" size="small" />
+            </IconField>
+          </div>
+          <div class="explorer-table-list">
+            <div v-if="loadingEntities" class="text-center p-3">
+              <i class="pi pi-spin pi-spinner"></i>
+            </div>
+            <div v-else-if="filteredEntities.length === 0" class="text-center p-3 text-sm opacity-60">
+              No tables found
+            </div>
+            <template v-else>
+              <div
+                v-for="entity in filteredEntities"
+                :key="entity"
+                class="entity-item"
+                :class="{ active: selectedEntity === entity }"
+                @click="selectEntity(entity)"
+              >
+                <i class="pi pi-table mr-2 opacity-60"></i>
+                <span>{{ entity }}</span>
+              </div>
+            </template>
+          </div>
         </div>
-      </template>
+
+        <!-- Right main area -->
+        <div class="explorer-main">
+          <template v-if="selectedEntity">
+            <!-- Header -->
+            <div class="explorer-header">
+              <span class="font-semibold text-lg">{{ selectedEntity }}</span>
+              <span v-if="previewTotalCount != null" class="text-sm opacity-60">
+                {{ previewData.length }} of {{ previewTotalCount }} records
+              </span>
+            </div>
+
+            <!-- Collapsible structure panel -->
+            <Panel
+              v-if="entityStructure"
+              header="Structure"
+              toggleable
+              :collapsed="structureCollapsed"
+              @update:collapsed="structureCollapsed = $event"
+              class="mb-3"
+            >
+              <div class="field-list">
+                <div v-for="field in entityStructure.fields" :key="field.name" class="field-item">
+                  <i v-if="isPrimaryKey(field.name)" class="pi pi-key text-yellow-500 mr-2"></i>
+                  <span class="field-name">{{ field.name }}</span>
+                  <span class="field-type">{{ field.type }}</span>
+                </div>
+              </div>
+            </Panel>
+
+            <!-- Data table -->
+            <DataTable
+              :value="previewData"
+              :loading="loadingPreview"
+              scrollable
+              scrollHeight="flex"
+              size="small"
+              stripedRows
+              class="explorer-datatable"
+            >
+              <Column v-for="col in previewColumns" :key="col" :field="col" :header="col" style="min-width: 120px" />
+              <Column header="" style="width: 3rem" frozen alignFrozen="right">
+                <template #body="{ data: record }">
+                  <Button
+                    icon="pi pi-plus-circle"
+                    text
+                    size="small"
+                    severity="success"
+                    v-tooltip.left="'Add to canvas'"
+                    @click="addRecordToCanvas(record)"
+                  />
+                </template>
+              </Column>
+            </DataTable>
+          </template>
+
+          <div v-else class="empty-state" style="margin: auto;">
+            <i class="pi pi-table text-4xl mb-3 opacity-40"></i>
+            <p class="text-sm opacity-60">Select a table to browse</p>
+          </div>
+        </div>
+      </div>
     </Dialog>
 
     <!-- Disconnect Confirm Dialog (for file-based adapters) -->
@@ -215,7 +260,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { adapterApi, ADAPTER_CONFIGS, type ConnectionInfo, type EntityStructure } from '../services/adapters'
 
 const emit = defineEmits<{
@@ -243,8 +288,12 @@ const selectedEntity = ref<string | null>(null)
 const entityStructure = ref<EntityStructure | null>(null)
 
 const showNewConnection = ref(false)
-const showDataPreview = ref(false)
+const showExplorer = ref(false)
 const showDisconnectConfirm = ref(false)
+
+// Explorer state
+const entityFilter = ref('')
+const structureCollapsed = ref(true)
 
 // File upload state
 const uploading = ref(false)
@@ -269,6 +318,12 @@ const previewTotalCount = ref<number | null>(null)
 
 // Computed
 const currentAdapterConfig = computed(() => ADAPTER_CONFIGS[newConnection.value.adapter])
+
+const filteredEntities = computed(() => {
+  const filter = entityFilter.value.toLowerCase().trim()
+  if (!filter) return entities.value
+  return entities.value.filter(e => e.toLowerCase().includes(filter))
+})
 
 // Methods
 function getAdapterIcon(adapter: string): string {
@@ -401,6 +456,31 @@ function selectConnection(conn: ConnectionInfo) {
   refreshEntities()
 }
 
+async function openExplorer(conn: ConnectionInfo) {
+  activeConnection.value = conn
+  selectedEntity.value = null
+  entityStructure.value = null
+  entityFilter.value = ''
+  structureCollapsed.value = true
+  previewData.value = []
+  previewColumns.value = []
+  previewTotalCount.value = null
+  showExplorer.value = true
+
+  loadingEntities.value = true
+  try {
+    entities.value = await adapterApi.listEntities(conn.name)
+    // Auto-select the first entity
+    if (entities.value.length > 0) {
+      await selectEntity(entities.value[0])
+    }
+  } catch (error) {
+    console.error('Failed to load entities:', error)
+  } finally {
+    loadingEntities.value = false
+  }
+}
+
 async function selectEntity(entity: string) {
   selectedEntity.value = entity
   if (!activeConnection.value) return
@@ -409,6 +489,7 @@ async function selectEntity(entity: string) {
   } catch (error) {
     console.error('Failed to get entity structure:', error)
   }
+  await loadDataPreview()
 }
 
 async function loadDataPreview() {
@@ -505,8 +586,6 @@ function clearUploadedFile(fieldKey: string) {
   uploadedFileSize.value = ''
 }
 
-watch(showDataPreview, (visible) => { if (visible) loadDataPreview() })
-
 onMounted(async () => {
   try {
     availableAdapters.value = await adapterApi.listAdapters()
@@ -543,12 +622,10 @@ onMounted(async () => {
   padding: 1rem;
 }
 
-.connection-list, .entity-list {
+.connection-list {
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
-  max-height: 200px;
-  overflow-y: auto;
 }
 
 .connection-item, .entity-item {
@@ -569,12 +646,14 @@ onMounted(async () => {
   color: var(--p-primary-color-contrast);
 }
 
-.connection-item .disconnect-btn {
+.connection-item .disconnect-btn,
+.connection-item .browse-btn {
   opacity: 0;
   transition: opacity 0.15s;
 }
 
-.connection-item:hover .disconnect-btn {
+.connection-item:hover .disconnect-btn,
+.connection-item:hover .browse-btn {
   opacity: 1;
 }
 
@@ -657,6 +736,46 @@ onMounted(async () => {
   display: none;
 }
 
+/* Explorer modal layout */
+.explorer-content {
+  display: flex;
+  height: 70vh;
+  gap: 0;
+}
+
+.explorer-sidebar {
+  width: 220px;
+  border-right: 1px solid var(--p-content-border-color);
+  display: flex;
+  flex-direction: column;
+}
+
+.explorer-table-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 0.5rem;
+}
+
+.explorer-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0.75rem;
+}
+
+.explorer-header {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+
+.explorer-datatable {
+  flex: 1;
+  min-height: 0;
+}
+
 :deep(.p-password) {
   width: 100%;
 }
@@ -698,5 +817,9 @@ onMounted(async () => {
 
 :root.gde-dark .file-selected {
   background: #2a2a2a;
+}
+
+:root.gde-dark .explorer-sidebar {
+  border-right-color: #383838;
 }
 </style>
