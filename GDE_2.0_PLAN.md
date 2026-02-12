@@ -445,6 +445,14 @@ export const useAppStore = defineStore('app', () => {
 
 ## Phase 3: Database Adapter Architecture
 
+### 3.0 Design Philosophy
+
+The adapter architecture is intentionally **simple and flexible**:
+
+- **Native query languages** - Each database uses its own query language (SQL, AQL, Cypher). No query abstraction layer.
+- **Three core operations** - Structure, Data, and Links. Start minimal, evolve based on usage patterns.
+- **CRUD is optional** - Adapters can be read-only; write operations raise `NotImplementedError` by default.
+
 ### 3.1 Adapter Interface
 
 ```python
@@ -453,24 +461,38 @@ from abc import ABC, abstractmethod
 from typing import Any
 from pydantic import BaseModel
 
-class VertexResult(BaseModel):
-    id: str
-    collection: str
-    data: dict[str, Any]
+class EntityStructure(BaseModel):
+    """Schema/structure of an entity (table, collection, vertex label, etc.)"""
+    name: str
+    entity_type: str  # "table", "vertex", "edge", "collection", etc.
+    fields: list[dict[str, Any]]  # [{name, type, nullable, default, ...}]
+    primary_key: str | list[str] | None = None
+    # For edges/relationships
+    source_entity: str | None = None
+    target_entity: str | None = None
 
-class EdgeResult(BaseModel):
-    id: str
-    collection: str
-    source: str
-    target: str
-    data: dict[str, Any]
+class EntityData(BaseModel):
+    """Data from an entity with pagination info."""
+    entity_name: str
+    records: list[dict[str, Any]]
+    total_count: int | None = None  # None if unknown/expensive to compute
+    offset: int = 0
+    limit: int = 100
 
-class TraversalResult(BaseModel):
-    vertices: list[VertexResult]
-    edges: list[EdgeResult]
+class LinkedData(BaseModel):
+    """Linked/related data for a specific record."""
+    source_id: str
+    links: list[dict[str, Any]]  # [{entity, relationship, direction, records}]
 
-class GraphDatabaseAdapter(ABC):
-    """Abstract base class for graph database adapters."""
+class DatabaseAdapter(ABC):
+    """
+    Abstract base class for database adapters.
+
+    Each adapter uses its native query language (SQL, AQL, Cypher, etc.)
+    and exposes a minimal interface for structure, data, and links.
+    """
+
+    # -- Connection lifecycle --
 
     @abstractmethod
     async def connect(self) -> None:
@@ -483,212 +505,108 @@ class GraphDatabaseAdapter(ABC):
         pass
 
     @abstractmethod
-    async def list_graphs(self) -> list[str]:
-        """List available graphs/graph names."""
+    async def health_check(self) -> bool:
+        """Return True if connection is healthy."""
         pass
 
-    @abstractmethod
-    async def list_vertex_collections(self, graph: str) -> list[str]:
-        """List vertex/node collections in a graph."""
-        pass
+    # -- Discovery --
 
     @abstractmethod
-    async def list_edge_collections(self, graph: str) -> list[str]:
-        """List edge collections in a graph."""
+    async def list_entities(self) -> list[str]:
+        """List all entities (tables, collections, vertex labels, etc.)."""
         pass
 
-    @abstractmethod
-    async def get_vertex(self, collection: str, key: str) -> VertexResult:
-        """Fetch a single vertex by key."""
-        pass
+    # -- Structure --
 
     @abstractmethod
-    async def get_vertices(
+    async def get_structure(self, entity_name: str) -> EntityStructure:
+        """Get the structure/schema of an entity."""
+        pass
+
+    # -- Data --
+
+    @abstractmethod
+    async def get_data(
         self,
-        collection: str,
+        entity_name: str,
         limit: int = 100,
         offset: int = 0,
         filters: dict[str, Any] | None = None
-    ) -> list[VertexResult]:
-        """Fetch vertices from a collection."""
+    ) -> EntityData:
+        """Get data from an entity with optional filtering."""
         pass
 
     @abstractmethod
-    async def get_edge(self, collection: str, key: str) -> EdgeResult:
-        """Fetch a single edge by key."""
+    async def get_record(self, entity_name: str, record_id: str) -> dict[str, Any] | None:
+        """Get a single record by its ID/key."""
         pass
 
+    # -- Links --
+
     @abstractmethod
-    async def get_edges(
+    async def get_linked_data(
         self,
-        collection: str,
-        limit: int = 100,
-        offset: int = 0,
-        filters: dict[str, Any] | None = None
-    ) -> list[EdgeResult]:
-        """Fetch edges from a collection."""
+        entity_name: str,
+        record_id: str,
+        link_entity: str | None = None,  # Filter to specific related entity
+        direction: str = "both"  # "outbound", "inbound", "both"
+    ) -> LinkedData:
+        """Get linked/related data for a record (edges, foreign keys, etc.)."""
         pass
 
-    @abstractmethod
-    async def traverse(
-        self,
-        start_vertex: str,
-        direction: str = "outbound",  # outbound, inbound, any
-        depth: int = 1,
-        edge_collections: list[str] | None = None
-    ) -> TraversalResult:
-        """Traverse graph from a starting vertex."""
-        pass
+    # -- Native queries --
 
     @abstractmethod
-    async def execute_query(self, query: str, bind_vars: dict | None = None) -> list[dict]:
-        """Execute a native query (AQL for Arango, Cypher for AGE)."""
+    async def execute_query(self, query: str, params: dict[str, Any] | None = None) -> list[dict]:
+        """Execute a native query (SQL, AQL, Cypher, etc.)."""
         pass
 
-    @abstractmethod
-    async def create_vertex(self, collection: str, data: dict) -> VertexResult:
-        """Create a new vertex."""
-        pass
+    # -- CRUD (optional, default raises NotImplementedError) --
 
-    @abstractmethod
-    async def update_vertex(self, collection: str, key: str, data: dict) -> VertexResult:
-        """Update an existing vertex."""
-        pass
+    async def create_record(self, entity_name: str, data: dict[str, Any]) -> dict[str, Any]:
+        """Create a new record. Override if adapter supports writes."""
+        raise NotImplementedError("This adapter is read-only")
 
-    @abstractmethod
-    async def delete_vertex(self, collection: str, key: str) -> bool:
-        """Delete a vertex."""
-        pass
+    async def update_record(self, entity_name: str, record_id: str, data: dict[str, Any]) -> dict[str, Any]:
+        """Update a record. Override if adapter supports writes."""
+        raise NotImplementedError("This adapter is read-only")
 
-    @abstractmethod
-    async def create_edge(
-        self,
-        collection: str,
-        source: str,
-        target: str,
-        data: dict | None = None
-    ) -> EdgeResult:
-        """Create a new edge."""
-        pass
-
-    @abstractmethod
-    async def update_edge(self, collection: str, key: str, data: dict) -> EdgeResult:
-        """Update an existing edge."""
-        pass
-
-    @abstractmethod
-    async def delete_edge(self, collection: str, key: str) -> bool:
-        """Delete an edge."""
-        pass
+    async def delete_record(self, entity_name: str, record_id: str) -> bool:
+        """Delete a record. Override if adapter supports writes."""
+        raise NotImplementedError("This adapter is read-only")
 ```
 
-### 3.2 ArangoDB Adapter
+### 3.2 PostgreSQL Adapter (First Implementation)
+
+PostgreSQL is the first adapter because:
+- Most widely used relational database
+- Foreign keys provide natural "link" relationships
+- Well-understood schema introspection via `information_schema`
+- `asyncpg` provides excellent async support
 
 ```python
-# backend/gde/adapters/arangodb.py
-from arango import ArangoClient
-from arango_orm import Database
-from .base import GraphDatabaseAdapter, VertexResult, EdgeResult, TraversalResult
-
-class ArangoDBAdapter(GraphDatabaseAdapter):
-    """ArangoDB adapter using arango-orm."""
-
-    def __init__(
-        self,
-        hosts: str = "http://localhost:8529",
-        database: str = "gde",
-        username: str = "root",
-        password: str = ""
-    ):
-        self.hosts = hosts
-        self.database_name = database
-        self.username = username
-        self.password = password
-        self._client: ArangoClient | None = None
-        self._db: Database | None = None
-
-    async def connect(self) -> None:
-        self._client = ArangoClient(hosts=self.hosts)
-        sys_db = self._client.db("_system", username=self.username, password=self.password)
-
-        # Ensure database exists
-        if self.database_name not in sys_db.databases():
-            sys_db.create_database(self.database_name)
-
-        self._db = Database(
-            self._client.db(self.database_name, username=self.username, password=self.password)
-        )
-
-    async def disconnect(self) -> None:
-        if self._client:
-            self._client.close()
-
-    async def list_graphs(self) -> list[str]:
-        return [g["name"] for g in self._db._db.graphs()]
-
-    async def list_vertex_collections(self, graph: str) -> list[str]:
-        g = self._db._db.graph(graph)
-        return list(g.vertex_collections())
-
-    async def list_edge_collections(self, graph: str) -> list[str]:
-        g = self._db._db.graph(graph)
-        return [ed["edge_collection"] for ed in g.edge_definitions()]
-
-    async def get_vertex(self, collection: str, key: str) -> VertexResult:
-        doc = self._db._db.collection(collection).get(key)
-        return VertexResult(
-            id=doc["_id"],
-            collection=collection,
-            data={k: v for k, v in doc.items() if not k.startswith("_")}
-        )
-
-    async def traverse(
-        self,
-        start_vertex: str,
-        direction: str = "outbound",
-        depth: int = 1,
-        edge_collections: list[str] | None = None
-    ) -> TraversalResult:
-        query = f"""
-        FOR v, e, p IN 1..{depth} {direction.upper()} @start
-        GRAPH @graph
-        RETURN {{vertex: v, edge: e}}
-        """
-        # ... implementation
-        pass
-
-    async def execute_query(self, query: str, bind_vars: dict | None = None) -> list[dict]:
-        cursor = self._db._db.aql.execute(query, bind_vars=bind_vars or {})
-        return list(cursor)
-
-    # ... remaining methods
-```
-
-### 3.3 Apache AGE Adapter
-
-```python
-# backend/gde/adapters/age.py
+# backend/gde/adapters/postgresql.py
 import asyncpg
-from .base import GraphDatabaseAdapter, VertexResult, EdgeResult, TraversalResult
+from .base import DatabaseAdapter, EntityStructure, EntityData, LinkedData
 
-class AGEAdapter(GraphDatabaseAdapter):
-    """Apache AGE adapter using asyncpg."""
+class PostgreSQLAdapter(DatabaseAdapter):
+    """PostgreSQL adapter using asyncpg."""
 
     def __init__(
         self,
         host: str = "localhost",
         port: int = 5432,
-        database: str = "agedb",
-        user: str = "ageuser",
+        database: str = "postgres",
+        user: str = "postgres",
         password: str = "",
-        graph_name: str = "my_graph"
+        schema: str = "public"
     ):
         self.host = host
         self.port = port
         self.database = database
         self.user = user
         self.password = password
-        self.graph_name = graph_name
+        self.schema = schema
         self._pool: asyncpg.Pool | None = None
 
     async def connect(self) -> None:
@@ -702,189 +620,418 @@ class AGEAdapter(GraphDatabaseAdapter):
             max_size=10
         )
 
-        # Initialize AGE extension
-        async with self._pool.acquire() as conn:
-            await conn.execute("CREATE EXTENSION IF NOT EXISTS age")
-            await conn.execute("LOAD 'age'")
-            await conn.execute("SET search_path = ag_catalog, '$user', public")
-
     async def disconnect(self) -> None:
         if self._pool:
             await self._pool.close()
 
-    async def list_graphs(self) -> list[str]:
-        async with self._pool.acquire() as conn:
-            await conn.execute("LOAD 'age'")
-            await conn.execute("SET search_path = ag_catalog, '$user', public")
-            rows = await conn.fetch("SELECT name FROM ag_catalog.ag_graph")
-            return [row["name"] for row in rows]
+    async def health_check(self) -> bool:
+        if not self._pool:
+            return False
+        try:
+            async with self._pool.acquire() as conn:
+                await conn.fetchval("SELECT 1")
+            return True
+        except Exception:
+            return False
 
-    async def list_vertex_collections(self, graph: str) -> list[str]:
+    async def list_entities(self) -> list[str]:
+        """List all tables in the schema."""
         async with self._pool.acquire() as conn:
-            await conn.execute("LOAD 'age'")
-            await conn.execute("SET search_path = ag_catalog, '$user', public")
-            # Get vertex labels from AGE
-            query = f"""
-            SELECT * FROM cypher('{graph}', $$
-                MATCH (n) RETURN DISTINCT labels(n) as label
-            $$) as (label agtype)
-            """
-            rows = await conn.fetch(query)
-            return list(set(row["label"] for row in rows))
+            rows = await conn.fetch("""
+                SELECT table_name
+                FROM information_schema.tables
+                WHERE table_schema = $1
+                AND table_type = 'BASE TABLE'
+                ORDER BY table_name
+            """, self.schema)
+            return [row["table_name"] for row in rows]
 
-    async def get_vertex(self, collection: str, key: str) -> VertexResult:
+    async def get_structure(self, entity_name: str) -> EntityStructure:
+        """Get table structure including columns and primary key."""
         async with self._pool.acquire() as conn:
-            await conn.execute("LOAD 'age'")
-            await conn.execute("SET search_path = ag_catalog, '$user', public")
-            query = f"""
-            SELECT * FROM cypher('{self.graph_name}', $$
-                MATCH (n:{collection} {{_key: '{key}'}}) RETURN n
-            $$) as (n agtype)
-            """
-            row = await conn.fetchrow(query)
-            # Parse agtype and convert to VertexResult
-            # ... implementation
-            pass
+            # Get columns
+            columns = await conn.fetch("""
+                SELECT
+                    column_name,
+                    data_type,
+                    is_nullable,
+                    column_default,
+                    character_maximum_length
+                FROM information_schema.columns
+                WHERE table_schema = $1 AND table_name = $2
+                ORDER BY ordinal_position
+            """, self.schema, entity_name)
 
-    async def traverse(
+            # Get primary key
+            pk_rows = await conn.fetch("""
+                SELECT a.attname
+                FROM pg_index i
+                JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey)
+                WHERE i.indrelid = $1::regclass AND i.indisprimary
+            """, f"{self.schema}.{entity_name}")
+
+            pk = [row["attname"] for row in pk_rows]
+
+            return EntityStructure(
+                name=entity_name,
+                entity_type="table",
+                fields=[
+                    {
+                        "name": col["column_name"],
+                        "type": col["data_type"],
+                        "nullable": col["is_nullable"] == "YES",
+                        "default": col["column_default"],
+                        "max_length": col["character_maximum_length"]
+                    }
+                    for col in columns
+                ],
+                primary_key=pk[0] if len(pk) == 1 else pk if pk else None
+            )
+
+    async def get_data(
         self,
-        start_vertex: str,
-        direction: str = "outbound",
-        depth: int = 1,
-        edge_collections: list[str] | None = None
-    ) -> TraversalResult:
+        entity_name: str,
+        limit: int = 100,
+        offset: int = 0,
+        filters: dict[str, Any] | None = None
+    ) -> EntityData:
+        """Get rows from a table."""
         async with self._pool.acquire() as conn:
-            await conn.execute("LOAD 'age'")
-            await conn.execute("SET search_path = ag_catalog, '$user', public")
+            # Build query with optional filters
+            query = f'SELECT * FROM "{self.schema}"."{entity_name}"'
+            params = []
 
-            # Build Cypher traversal query
-            dir_pattern = "-[*1..{depth}]->" if direction == "outbound" else \
-                         "<-[*1..{depth}]-" if direction == "inbound" else \
-                         "-[*1..{depth}]-"
+            if filters:
+                conditions = []
+                for i, (key, value) in enumerate(filters.items(), 1):
+                    conditions.append(f'"{key}" = ${i}')
+                    params.append(value)
+                query += " WHERE " + " AND ".join(conditions)
 
-            query = f"""
-            SELECT * FROM cypher('{self.graph_name}', $$
-                MATCH path = (start){dir_pattern.format(depth=depth)}(end)
-                WHERE id(start) = {start_vertex}
-                RETURN nodes(path) as vertices, relationships(path) as edges
-            $$) as (vertices agtype, edges agtype)
-            """
-            rows = await conn.fetch(query)
-            # ... parse and return TraversalResult
-            pass
+            # Add pagination
+            param_offset = len(params) + 1
+            query += f" LIMIT ${param_offset} OFFSET ${param_offset + 1}"
+            params.extend([limit, offset])
 
-    async def execute_query(self, query: str, bind_vars: dict | None = None) -> list[dict]:
+            rows = await conn.fetch(query, *params)
+
+            # Get total count (can be expensive for large tables)
+            count_query = f'SELECT COUNT(*) FROM "{self.schema}"."{entity_name}"'
+            if filters:
+                count_params = list(filters.values())
+                conditions = [f'"{k}" = ${i}' for i, k in enumerate(filters.keys(), 1)]
+                count_query += " WHERE " + " AND ".join(conditions)
+                total = await conn.fetchval(count_query, *count_params)
+            else:
+                total = await conn.fetchval(count_query)
+
+            return EntityData(
+                entity_name=entity_name,
+                records=[dict(row) for row in rows],
+                total_count=total,
+                offset=offset,
+                limit=limit
+            )
+
+    async def get_record(self, entity_name: str, record_id: str) -> dict[str, Any] | None:
+        """Get a single record by primary key."""
+        structure = await self.get_structure(entity_name)
+        pk = structure.primary_key
+
+        if not pk:
+            raise ValueError(f"Table {entity_name} has no primary key")
+
+        pk_col = pk if isinstance(pk, str) else pk[0]
+
         async with self._pool.acquire() as conn:
-            await conn.execute("LOAD 'age'")
-            await conn.execute("SET search_path = ag_catalog, '$user', public")
-            rows = await conn.fetch(query)
+            row = await conn.fetchrow(
+                f'SELECT * FROM "{self.schema}"."{entity_name}" WHERE "{pk_col}" = $1',
+                record_id
+            )
+            return dict(row) if row else None
+
+    async def get_linked_data(
+        self,
+        entity_name: str,
+        record_id: str,
+        link_entity: str | None = None,
+        direction: str = "both"
+    ) -> LinkedData:
+        """Get related records via foreign keys."""
+        links = []
+
+        async with self._pool.acquire() as conn:
+            # Outbound: this table references other tables
+            if direction in ("outbound", "both"):
+                outbound_fks = await conn.fetch("""
+                    SELECT
+                        kcu.column_name,
+                        ccu.table_name AS foreign_table,
+                        ccu.column_name AS foreign_column
+                    FROM information_schema.table_constraints tc
+                    JOIN information_schema.key_column_usage kcu
+                        ON tc.constraint_name = kcu.constraint_name
+                    JOIN information_schema.constraint_column_usage ccu
+                        ON ccu.constraint_name = tc.constraint_name
+                    WHERE tc.constraint_type = 'FOREIGN KEY'
+                    AND tc.table_schema = $1
+                    AND tc.table_name = $2
+                """, self.schema, entity_name)
+
+                for fk in outbound_fks:
+                    if link_entity and fk["foreign_table"] != link_entity:
+                        continue
+
+                    # Get the FK value from our record
+                    record = await self.get_record(entity_name, record_id)
+                    if record and record.get(fk["column_name"]):
+                        fk_value = record[fk["column_name"]]
+                        related = await conn.fetch(
+                            f'SELECT * FROM "{self.schema}"."{fk["foreign_table"]}" WHERE "{fk["foreign_column"]}" = $1',
+                            fk_value
+                        )
+                        links.append({
+                            "entity": fk["foreign_table"],
+                            "relationship": f"{entity_name}.{fk['column_name']} -> {fk['foreign_table']}.{fk['foreign_column']}",
+                            "direction": "outbound",
+                            "records": [dict(r) for r in related]
+                        })
+
+            # Inbound: other tables reference this table
+            if direction in ("inbound", "both"):
+                inbound_fks = await conn.fetch("""
+                    SELECT
+                        tc.table_name AS referencing_table,
+                        kcu.column_name AS referencing_column,
+                        ccu.column_name AS referenced_column
+                    FROM information_schema.table_constraints tc
+                    JOIN information_schema.key_column_usage kcu
+                        ON tc.constraint_name = kcu.constraint_name
+                    JOIN information_schema.constraint_column_usage ccu
+                        ON ccu.constraint_name = tc.constraint_name
+                    WHERE tc.constraint_type = 'FOREIGN KEY'
+                    AND tc.table_schema = $1
+                    AND ccu.table_name = $2
+                """, self.schema, entity_name)
+
+                for fk in inbound_fks:
+                    if link_entity and fk["referencing_table"] != link_entity:
+                        continue
+
+                    related = await conn.fetch(
+                        f'SELECT * FROM "{self.schema}"."{fk["referencing_table"]}" WHERE "{fk["referencing_column"]}" = $1',
+                        record_id
+                    )
+                    links.append({
+                        "entity": fk["referencing_table"],
+                        "relationship": f"{fk['referencing_table']}.{fk['referencing_column']} -> {entity_name}.{fk['referenced_column']}",
+                        "direction": "inbound",
+                        "records": [dict(r) for r in related]
+                    })
+
+        return LinkedData(source_id=record_id, links=links)
+
+    async def execute_query(self, query: str, params: dict[str, Any] | None = None) -> list[dict]:
+        """Execute raw SQL query."""
+        async with self._pool.acquire() as conn:
+            # Convert named params to positional if needed
+            if params:
+                # Simple named parameter replacement: :name -> $1
+                import re
+                param_list = []
+                def replace_param(match):
+                    name = match.group(1)
+                    param_list.append(params[name])
+                    return f"${len(param_list)}"
+                query = re.sub(r":(\w+)", replace_param, query)
+                rows = await conn.fetch(query, *param_list)
+            else:
+                rows = await conn.fetch(query)
             return [dict(row) for row in rows]
 
-    # ... remaining methods
+    # -- CRUD operations --
+
+    async def create_record(self, entity_name: str, data: dict[str, Any]) -> dict[str, Any]:
+        """Insert a new record."""
+        columns = list(data.keys())
+        placeholders = [f"${i}" for i in range(1, len(columns) + 1)]
+
+        async with self._pool.acquire() as conn:
+            row = await conn.fetchrow(f'''
+                INSERT INTO "{self.schema}"."{entity_name}" ({", ".join(f'"{c}"' for c in columns)})
+                VALUES ({", ".join(placeholders)})
+                RETURNING *
+            ''', *data.values())
+            return dict(row)
+
+    async def update_record(self, entity_name: str, record_id: str, data: dict[str, Any]) -> dict[str, Any]:
+        """Update an existing record."""
+        structure = await self.get_structure(entity_name)
+        pk = structure.primary_key
+        pk_col = pk if isinstance(pk, str) else pk[0]
+
+        set_clauses = [f'"{k}" = ${i}' for i, k in enumerate(data.keys(), 1)]
+        pk_param = len(data) + 1
+
+        async with self._pool.acquire() as conn:
+            row = await conn.fetchrow(f'''
+                UPDATE "{self.schema}"."{entity_name}"
+                SET {", ".join(set_clauses)}
+                WHERE "{pk_col}" = ${pk_param}
+                RETURNING *
+            ''', *data.values(), record_id)
+            return dict(row) if row else None
+
+    async def delete_record(self, entity_name: str, record_id: str) -> bool:
+        """Delete a record."""
+        structure = await self.get_structure(entity_name)
+        pk = structure.primary_key
+        pk_col = pk if isinstance(pk, str) else pk[0]
+
+        async with self._pool.acquire() as conn:
+            result = await conn.execute(f'''
+                DELETE FROM "{self.schema}"."{entity_name}"
+                WHERE "{pk_col}" = $1
+            ''', record_id)
+            return result == "DELETE 1"
 ```
 
-### 3.4 Adapter Factory and Configuration
+### 3.3 Future Adapters
+
+| Adapter | Query Language | Links Via | Priority |
+|---------|---------------|-----------|----------|
+| PostgreSQL | SQL | Foreign keys | ✅ First |
+| ArangoDB | AQL | Edge collections | Next |
+| Apache AGE | Cypher (via SQL) | Graph edges | Next |
+| Neo4j | Cypher | Relationships | Future |
+| SQLite | SQL | Foreign keys | Future |
+
+### 3.4 Adapter Registry
 
 ```python
 # backend/gde/adapters/__init__.py
-from enum import Enum
-from pydantic import BaseModel
-from .base import GraphDatabaseAdapter
-from .arangodb import ArangoDBAdapter
-from .age import AGEAdapter
+from typing import Type
+from .base import DatabaseAdapter
+from .postgresql import PostgreSQLAdapter
 
-class DatabaseType(str, Enum):
-    ARANGODB = "arangodb"
-    AGE = "age"
+# Registry of available adapters
+ADAPTERS: dict[str, Type[DatabaseAdapter]] = {
+    "postgresql": PostgreSQLAdapter,
+    # "arangodb": ArangoDBAdapter,  # TODO
+    # "age": AGEAdapter,  # TODO
+}
 
-class DatabaseConfig(BaseModel):
-    type: DatabaseType
-    name: str  # Display name
-    host: str
-    port: int
-    database: str
-    username: str
-    password: str
-    # AGE-specific
-    graph_name: str | None = None
+def get_adapter_class(adapter_type: str) -> Type[DatabaseAdapter]:
+    """Get an adapter class by type name."""
+    if adapter_type not in ADAPTERS:
+        raise ValueError(f"Unknown adapter: {adapter_type}. Available: {list(ADAPTERS.keys())}")
+    return ADAPTERS[adapter_type]
 
-def create_adapter(config: DatabaseConfig) -> GraphDatabaseAdapter:
-    """Factory function to create appropriate adapter."""
-    match config.type:
-        case DatabaseType.ARANGODB:
-            return ArangoDBAdapter(
-                hosts=f"http://{config.host}:{config.port}",
-                database=config.database,
-                username=config.username,
-                password=config.password
-            )
-        case DatabaseType.AGE:
-            return AGEAdapter(
-                host=config.host,
-                port=config.port,
-                database=config.database,
-                user=config.username,
-                password=config.password,
-                graph_name=config.graph_name or "default_graph"
-            )
-        case _:
-            raise ValueError(f"Unsupported database type: {config.type}")
+def list_available_adapters() -> list[str]:
+    """List all registered adapter types."""
+    return list(ADAPTERS.keys())
 ```
 
-### 3.5 API Updates
+### 3.5 API Endpoints
 
 ```python
 # backend/gde/api.py
-from fastapi import APIRouter, Depends, HTTPException
-from .adapters import DatabaseConfig, create_adapter, GraphDatabaseAdapter
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
+from .adapters import get_adapter_class, list_available_adapters, DatabaseAdapter
 
-router = APIRouter()
+router = APIRouter(prefix="/api/v2")
 
-# Store active connections (in production, use proper session management)
-_adapters: dict[str, GraphDatabaseAdapter] = {}
+# Active connections
+_connections: dict[str, DatabaseAdapter] = {}
 
-async def get_adapter(db_name: str = "default") -> GraphDatabaseAdapter:
-    if db_name not in _adapters:
-        raise HTTPException(status_code=404, detail=f"Database '{db_name}' not connected")
-    return _adapters[db_name]
+class ConnectionConfig(BaseModel):
+    name: str  # Connection display name
+    adapter: str  # "postgresql", "arangodb", etc.
+    config: dict  # Adapter-specific configuration
 
-@router.post("/databases/connect")
-async def connect_database(config: DatabaseConfig):
-    """Connect to a graph database."""
-    adapter = create_adapter(config)
+@router.get("/adapters")
+async def get_adapters():
+    """List available adapter types."""
+    return list_available_adapters()
+
+@router.post("/connections")
+async def create_connection(conn_config: ConnectionConfig):
+    """Create a new database connection."""
+    adapter_class = get_adapter_class(conn_config.adapter)
+    adapter = adapter_class(**conn_config.config)
     await adapter.connect()
-    _adapters[config.name] = adapter
-    return {"status": "connected", "name": config.name}
 
-@router.get("/databases")
-async def list_connected_databases():
-    """List all connected databases."""
-    return list(_adapters.keys())
+    if not await adapter.health_check():
+        raise HTTPException(500, "Connection health check failed")
 
-@router.get("/databases/{db_name}/graphs")
-async def list_graphs(adapter: GraphDatabaseAdapter = Depends(get_adapter)):
-    """List graphs in the connected database."""
-    return await adapter.list_graphs()
+    _connections[conn_config.name] = adapter
+    return {"status": "connected", "name": conn_config.name}
 
-@router.get("/databases/{db_name}/graphs/{graph}/vertices/{collection}")
-async def get_vertices(
-    graph: str,
-    collection: str,
-    limit: int = 100,
-    offset: int = 0,
-    adapter: GraphDatabaseAdapter = Depends(get_adapter)
-):
-    """Fetch vertices from a collection."""
-    return await adapter.get_vertices(collection, limit=limit, offset=offset)
+@router.get("/connections")
+async def list_connections():
+    """List active connections."""
+    return list(_connections.keys())
 
-@router.post("/databases/{db_name}/query")
-async def execute_query(
-    query: str,
-    bind_vars: dict | None = None,
-    adapter: GraphDatabaseAdapter = Depends(get_adapter)
-):
+@router.delete("/connections/{name}")
+async def close_connection(name: str):
+    """Close a connection."""
+    if name not in _connections:
+        raise HTTPException(404, f"Connection '{name}' not found")
+    await _connections[name].disconnect()
+    del _connections[name]
+    return {"status": "disconnected"}
+
+@router.get("/connections/{name}/entities")
+async def get_entities(name: str):
+    """List entities in a connection."""
+    adapter = _connections.get(name)
+    if not adapter:
+        raise HTTPException(404, f"Connection '{name}' not found")
+    return await adapter.list_entities()
+
+@router.get("/connections/{name}/entities/{entity}/structure")
+async def get_entity_structure(name: str, entity: str):
+    """Get entity structure."""
+    adapter = _connections.get(name)
+    if not adapter:
+        raise HTTPException(404, f"Connection '{name}' not found")
+    return await adapter.get_structure(entity)
+
+@router.get("/connections/{name}/entities/{entity}/data")
+async def get_entity_data(name: str, entity: str, limit: int = 100, offset: int = 0):
+    """Get entity data."""
+    adapter = _connections.get(name)
+    if not adapter:
+        raise HTTPException(404, f"Connection '{name}' not found")
+    return await adapter.get_data(entity, limit=limit, offset=offset)
+
+@router.get("/connections/{name}/entities/{entity}/records/{record_id}")
+async def get_record(name: str, entity: str, record_id: str):
+    """Get a single record."""
+    adapter = _connections.get(name)
+    if not adapter:
+        raise HTTPException(404, f"Connection '{name}' not found")
+    record = await adapter.get_record(entity, record_id)
+    if not record:
+        raise HTTPException(404, "Record not found")
+    return record
+
+@router.get("/connections/{name}/entities/{entity}/records/{record_id}/links")
+async def get_record_links(name: str, entity: str, record_id: str, direction: str = "both"):
+    """Get linked data for a record."""
+    adapter = _connections.get(name)
+    if not adapter:
+        raise HTTPException(404, f"Connection '{name}' not found")
+    return await adapter.get_linked_data(entity, record_id, direction=direction)
+
+@router.post("/connections/{name}/query")
+async def execute_query(name: str, query: str, params: dict | None = None):
     """Execute a native query."""
-    return await adapter.execute_query(query, bind_vars)
+    adapter = _connections.get(name)
+    if not adapter:
+        raise HTTPException(404, f"Connection '{name}' not found")
+    return await adapter.execute_query(query, params)
 ```
 
 ---
@@ -930,13 +1077,17 @@ bun update @vue-flow/core @vue-flow/background @vue-flow/controls @vue-flow/mini
 - [ ] Delete GDEDetail.vue
 
 ### Week 7-8: Backend Adapters
-- [ ] Implement GraphDatabaseAdapter base class
-- [ ] Implement ArangoDBAdapter
-- [ ] Implement AGEAdapter
+- [ ] Implement DatabaseAdapter base class
+- [ ] Implement PostgreSQLAdapter (first adapter)
 - [ ] Update API endpoints for multi-database
 - [ ] Add database connection management
+- [ ] Write tests for PostgreSQL adapter
 
-### Week 9-10: Integration & Testing
+### Week 9-10: Additional Adapters
+- [ ] Implement ArangoDBAdapter
+- [ ] Implement AGEAdapter (Cypher via PostgreSQL)
+
+### Week 11-12: Integration & Testing
 - [ ] End-to-end testing
 - [ ] Performance optimization
 - [ ] Documentation updates
@@ -955,15 +1106,95 @@ bun update @vue-flow/core @vue-flow/background @vue-flow/controls @vue-flow/mini
 
 ---
 
-## Success Criteria
+## Current Status (as of Feb 2026)
 
-- [ ] All Vuetify components replaced with PrimeVue equivalents
-- [ ] Dark/light theme toggle working
-- [ ] Single-page layout with resizable panels
-- [ ] Both ArangoDB and AGE connections working
-- [ ] Query execution for both Cypher and AQL
-- [ ] No visual regressions from 1.x
-- [ ] All existing features preserved
+### Completed
+- [x] PrimeVue 4 migration (Vuetify fully removed)
+- [x] Dark/light theme toggle with `.gde-dark` class
+- [x] Single-page Splitter layout with right panel tabs
+- [x] File-based storage (`.gde.json` via File System Access API, no backend needed)
+- [x] Node type system (10 default types with fields, titleField, icons, colors)
+- [x] Edge type system (6 default types)
+- [x] Detail panel (node/edge properties on click, edit button, data table)
+- [x] Node/edge selection with Delete/Backspace support
+- [x] Search with fitView centering
+- [x] Edge label display and style (bezier/smooth/straight) editing
+- [x] CSS custom properties (`--gde-*`) for theme-aware node components
+- [x] All 7 node components modernized (removed GDE 1.0 `gdeNode`/`displayType`/`displayValue` artifacts)
+- [x] Database adapter base class + PostgreSQL adapter + API endpoints
+
+### Remaining GDE Work
+- [ ] Database Browser tab (connect to live databases via adapters)
+- [ ] Query panel (native SQL/AQL/Cypher execution)
+- [ ] ArangoDB adapter
+- [ ] Apache AGE adapter
+- [ ] Drag-and-drop from Database Browser to canvas (import records as nodes)
+- [ ] Linked nodes view in detail panel (show connected nodes)
+- [ ] Undo/redo
+- [ ] Export (PNG, SVG, JSON)
+
+---
+
+## Phase 5: GDE MCP App
+
+### Overview
+
+A simplified, standalone version of GDE packaged as an MCP App for displaying LLM-generated graphs inside conversations. Shares components with GDE 2.0 but runs without Pinia, Vue Router, or a backend.
+
+### Location
+
+`/MyWork/Projects/agentic-forge/mcp-servers/mcp-gde/apps/graph-explorer/`
+
+### Architecture
+
+- **Single HTML file** built with `vite-plugin-singlefile` (Vue 3 + PrimeVue + Vue Flow bundled)
+- **No Pinia/Router** — uses a local `useGraphState()` composable for reactive state
+- **Host communication** via `useAppBridge()` composable (extends the pattern from location-picker MCP app)
+- **No MCP server needed** until the app is tested and working standalone
+
+### Components to Reuse from GDE
+
+| GDE Component | MCP App Usage |
+|---|---|
+| `DetailPanel.vue` | As-is (node/edge detail view) |
+| `defaultTypes.ts` | Copy (default node/edge type definitions) |
+| `fileService.ts` types | Copy interfaces (`NodeData`, `EdgeData`, `GDEFile`, etc.) |
+| `components/nodes/*` | Copy all 7 node components |
+| `NodeEditor.vue` | Simplified version (edit in panel, no modal) |
+| CSS variables (`--gde-*`) | Reuse for theme support |
+
+### App Bridge Protocol
+
+```typescript
+// App calls on mount — host responds with GDE JSON or null
+getInitialData(): Promise<GDEFile | null>
+
+// Host can push data to app (e.g. after LLM generates a graph)
+onSetInitialData(callback: (data: GDEFile) => void): void
+
+// App pushes current graph JSON back to conversation context
+updateModelContext(data: GDEFile): void
+```
+
+### Save Paths
+
+1. **Download** — blob download as `.gde.json` (works offline)
+2. **Push to conversation** — via `updateModelContext()` so the LLM can see/modify the graph
+
+### Development & Testing
+
+- `dev-host.html` — mock host page with sample graph data, bridge response simulator, debug panel
+- Test with sample `.gde.json` files from `data/` directory
+- Verify theme toggle, node/edge CRUD, detail panel, save/load
+
+### Implementation Steps (Future)
+
+1. Scaffold Vite project with `vite-plugin-singlefile`
+2. Create `useGraphState()` composable (replaces Pinia store)
+3. Create `useAppBridge()` composable (host communication)
+4. Copy and adapt GDE components (nodes, DetailPanel, types)
+5. Build single HTML, test with `dev-host.html`
+6. Wire into MCP server once standalone app is working
 
 ---
 

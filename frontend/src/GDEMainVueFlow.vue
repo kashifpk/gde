@@ -65,6 +65,7 @@
               :zoom-on-double-click="false"
               :pan-on-drag="true"
               @node-click="onNodeClick"
+              @node-context-menu="onNodeContextMenu"
               @edge-click="onEdgeClick"
               @node-double-click="onNodeDoubleClick"
               @edge-double-click="onEdgeDoubleClick"
@@ -107,12 +108,13 @@
                     :edge-type-def="selectedEdgeType"
                     :nodes="vueFlowNodes"
                     @edit="onDetailEdit"
+                    @expand-links="onExpandLinks"
                   />
                 </TabPanel>
 
                 <!-- Database Tab -->
                 <TabPanel value="database">
-                  <DatabaseBrowser />
+                  <DatabaseBrowser @add-to-canvas="onAddRecordToCanvas" />
                 </TabPanel>
 
                 <!-- Nodes Tab -->
@@ -138,6 +140,9 @@
         Nodes: {{ vueFlowNodes.length }} | Edges: {{ vueFlowEdges.length }}
       </span>
     </div>
+
+    <!-- Node context menu -->
+    <ContextMenu ref="nodeContextMenuRef" :model="nodeContextMenuItems" />
 
     <!-- Node Editor Dialog -->
     <Dialog
@@ -169,6 +174,7 @@ import '@vue-flow/core/dist/theme-default.css'
 import '@vue-flow/controls/dist/style.css'
 import '@vue-flow/minimap/dist/style.css'
 
+import ContextMenu from 'primevue/contextmenu'
 import Tabs from 'primevue/tabs'
 import TabList from 'primevue/tablist'
 import Tab from 'primevue/tab'
@@ -185,6 +191,7 @@ import FileMenu from "./components/FileMenu.vue";
 import NodeEditor from "./components/NodeEditor.vue";
 import ThemeToggle from "./components/ThemeToggle.vue";
 import DatabaseBrowser from "./components/DatabaseBrowser.vue";
+import { adapterApi } from './services/adapters'
 import NodeTypeManager from "./components/NodeTypeManager.vue";
 import FieldManager from "./components/FieldManager.vue";
 import DetailPanel from "./components/DetailPanel.vue";
@@ -229,6 +236,10 @@ const vueFlowEdges = ref<any[]>([])
 
 // Refs
 const graphWrapper = ref<HTMLElement | null>(null)
+const nodeContextMenuRef = ref()
+
+// Context menu items (built dynamically on right-click)
+const nodeContextMenuItems = ref<any[]>([])
 
 // Editor State
 const displayEditorModal = ref(false)
@@ -303,7 +314,8 @@ function loadNodesFromStore() {
       data: {
         ...node.data,
         label: getNodeLabel(node),
-        color: appStore.getTypeColor(node.type || 'default')
+        color: appStore.getTypeColor(node.type || 'default'),
+        ...(node.source ? { source: node.source } : {})
       }
     }
   })
@@ -336,11 +348,17 @@ function loadEdgesFromStore() {
  * Save Vue Flow nodes back to store
  */
 function saveNodesToStore() {
-  const nodes: NodeData[] = vueFlowNodes.value.map(vfNode => ({
-    id: vfNode.id,
-    type: vfNode.type || 'default',
-    data: { ...vfNode.data }
-  }))
+  const nodes: NodeData[] = vueFlowNodes.value.map(vfNode => {
+    const data = { ...vfNode.data }
+    const source = data.source
+    delete data.source
+    return {
+      id: vfNode.id,
+      type: vfNode.type || 'default',
+      data,
+      ...(source ? { source } : {})
+    }
+  })
 
   const positions: Record<string, { x: number; y: number }> = {}
   for (const vfNode of vueFlowNodes.value) {
@@ -468,6 +486,44 @@ function onNodeClick(event: any) {
     selectedEdgeId.value = null
     activeTab.value = 'details'
   }
+}
+
+function onNodeContextMenu(event: any) {
+  event.event.preventDefault()
+
+  // Select the node
+  selectedNodeId.value = event.node.id
+  selectedEdgeId.value = null
+
+  const vfNode = vueFlowNodes.value.find(n => n.id === event.node.id)
+  const hasSource = !!vfNode?.data?.source
+
+  // Build menu items dynamically
+  const items: any[] = []
+
+  if (hasSource) {
+    items.push({
+      label: 'Expand linked records',
+      icon: 'pi pi-expand',
+      command: () => onExpandLinks()
+    })
+    items.push({ separator: true })
+  }
+
+  items.push({
+    label: 'Edit',
+    icon: 'pi pi-pencil',
+    command: () => onDetailEdit()
+  })
+  items.push({
+    label: 'Delete',
+    icon: 'pi pi-trash',
+    class: 'text-red-500',
+    command: () => deleteSelected()
+  })
+
+  nodeContextMenuItems.value = items
+  nodeContextMenuRef.value.show(event.event)
 }
 
 function onEdgeClick(event: any) {
@@ -684,6 +740,193 @@ function nodeEditorUpdated() {
   }
 
   setStatus("Updated")
+}
+
+// --- Database-to-Canvas integration ---
+
+/**
+ * Find the primary key value from a record using heuristics
+ */
+function findRecordPK(record: Record<string, unknown>, entity: string): string | null {
+  // Check common PK names
+  for (const key of ['id', 'ID', '_id', `${entity}_id`]) {
+    if (record[key] != null) return String(record[key])
+  }
+  // Fallback: first value
+  const values = Object.values(record)
+  return values.length > 0 ? String(values[0]) : null
+}
+
+/**
+ * Handle adding a database record to the canvas
+ */
+function onAddRecordToCanvas(payload: {
+  record: Record<string, unknown>
+  connection: string
+  table: string
+  primaryKey: string | null
+  primaryKeyValue: string | null
+}) {
+  const { record, connection, table, primaryKey, primaryKeyValue } = payload
+  const sourceKey = primaryKeyValue || findRecordPK(record, table) || ''
+
+  // Check if a node with the same source already exists
+  const existing = vueFlowNodes.value.find(n =>
+    n.data?.source?.connection === connection &&
+    n.data?.source?.table === table &&
+    n.data?.source?.key === sourceKey
+  )
+
+  if (existing) {
+    // Focus existing node
+    selectedNodeId.value = existing.id
+    selectedEdgeId.value = null
+    activeTab.value = 'details'
+    fitView({ nodes: [existing.id], padding: 0.5, duration: 300 })
+    setStatus(`Node already on canvas: ${existing.data.label || existing.id}`)
+    return
+  }
+
+  // Create node at viewport center with jitter
+  const graphEl = graphWrapper.value
+  const centerX = graphEl ? graphEl.clientWidth / 2 : 400
+  const centerY = graphEl ? graphEl.clientHeight / 2 : 300
+  const position = screenToFlowCoordinate({ x: centerX, y: centerY })
+  position.x += (Math.random() - 0.5) * 100
+  position.y += (Math.random() - 0.5) * 100
+
+  // Build label from record
+  const labelValue = record.name || record.title || record.label || record[primaryKey || 'id'] || table
+  const nodeData: Record<string, unknown> = {
+    ...record,
+    label: String(labelValue),
+    source: { connection, table, key: sourceKey }
+  }
+
+  const newNode = createNewNode('default', position, nodeData)
+  vueFlowNodes.value.push(newNode)
+  saveNodesToStore()
+
+  // Select new node and switch to details
+  selectedNodeId.value = newNode.id
+  selectedEdgeId.value = null
+  activeTab.value = 'details'
+  setStatus(`Added ${table} record to canvas`)
+}
+
+/**
+ * Expand linked records for a database-sourced node
+ */
+async function onExpandLinks() {
+  if (!selectedNode.value?.data?.source) return
+
+  const { connection, table, key } = selectedNode.value.data.source
+  const parentId = selectedNode.value.id
+  const parentPos = selectedNode.value.position
+
+  setStatus(`Expanding linked records...`)
+
+  try {
+    const linkedData = await adapterApi.getLinkedData(connection, table, key)
+
+    if (!linkedData.links || linkedData.links.length === 0) {
+      setStatus('No linked records found')
+      return
+    }
+
+    // Count total records for radial positioning
+    let totalRecords = 0
+    for (const link of linkedData.links) {
+      totalRecords += link.records.length
+    }
+
+    const newNodes: any[] = []
+    const newEdges: any[] = []
+    let recordIndex = 0
+    const radius = 250
+
+    for (const link of linkedData.links) {
+      for (const record of link.records) {
+        const pkValue = findRecordPK(record, link.entity)
+        const sourceKey = pkValue || ''
+
+        // Check duplicate
+        const existing = vueFlowNodes.value.find(n =>
+          n.data?.source?.connection === connection &&
+          n.data?.source?.table === link.entity &&
+          n.data?.source?.key === sourceKey
+        )
+        // Also check newly created nodes in this batch
+        const existingNew = newNodes.find(n =>
+          n.data?.source?.connection === connection &&
+          n.data?.source?.table === link.entity &&
+          n.data?.source?.key === sourceKey
+        )
+
+        if (existing || existingNew) {
+          // Create edge to existing node if not already connected
+          const targetId = existing?.id || existingNew?.id
+          const edgeExists = vueFlowEdges.value.some(e =>
+            (e.source === parentId && e.target === targetId) ||
+            (e.source === targetId && e.target === parentId)
+          ) || newEdges.some(e =>
+            (e.source === parentId && e.target === targetId) ||
+            (e.source === targetId && e.target === parentId)
+          )
+          if (!edgeExists && targetId) {
+            const edge = link.direction === 'outbound'
+              ? createNewEdge(parentId, targetId)
+              : createNewEdge(targetId, parentId)
+            edge.label = link.relationship
+            newEdges.push(edge)
+          }
+          recordIndex++
+          continue
+        }
+
+        // Position radially around parent
+        const angle = (2 * Math.PI * recordIndex) / totalRecords
+        const position = {
+          x: parentPos.x + radius * Math.cos(angle),
+          y: parentPos.y + radius * Math.sin(angle),
+        }
+
+        const labelValue = record.name || record.title || record.label || record[Object.keys(record)[0]] || link.entity
+        const nodeData: Record<string, unknown> = {
+          ...record,
+          label: String(labelValue),
+          source: { connection, table: link.entity, key: sourceKey }
+        }
+
+        const newNode = createNewNode('default', position, nodeData)
+        newNodes.push(newNode)
+
+        // Create edge
+        const edge = link.direction === 'outbound'
+          ? createNewEdge(parentId, newNode.id)
+          : createNewEdge(newNode.id, parentId)
+        edge.label = link.relationship
+        newEdges.push(edge)
+
+        recordIndex++
+      }
+    }
+
+    // Add all new nodes and edges
+    if (newNodes.length > 0) {
+      vueFlowNodes.value.push(...newNodes)
+      saveNodesToStore()
+    }
+    if (newEdges.length > 0) {
+      vueFlowEdges.value.push(...newEdges)
+      saveEdgesToStore()
+    }
+
+    setStatus(`Expanded: ${newNodes.length} new nodes, ${newEdges.length} new edges`)
+  } catch (error) {
+    console.error('Failed to expand links:', error)
+    setStatus('Failed to expand linked records', true)
+  }
 }
 
 // Keyboard shortcuts

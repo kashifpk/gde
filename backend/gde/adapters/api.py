@@ -6,9 +6,11 @@ database backends through the adapter interface.
 """
 
 import logging
+import os
+from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, UploadFile
 from pydantic import BaseModel
 
 from . import DatabaseAdapter, get_adapter_class, list_available_adapters
@@ -20,6 +22,9 @@ router = APIRouter(prefix="/api/v2", tags=["adapters"])
 # Active connections stored in memory
 # In production, consider using a more robust connection management system
 _connections: dict[str, DatabaseAdapter] = {}
+
+# Directory for uploaded database files
+UPLOAD_DIR = Path(os.environ.get("GDE_UPLOAD_DIR", "data/uploads"))
 
 
 class ConnectionConfig(BaseModel):
@@ -52,6 +57,40 @@ class QueryRequest(BaseModel):
 async def get_adapters() -> list[str]:
     """List available adapter types."""
     return list_available_adapters()
+
+
+# -- File upload --
+
+
+@router.post("/upload-database")
+async def upload_database(file: UploadFile) -> dict[str, str | int]:
+    """
+    Upload a database file (e.g. SQLite .db) to the server.
+
+    Returns the server-side path to use in connection config.
+    """
+    if not file.filename:
+        raise HTTPException(status_code=400, detail="No filename provided")
+
+    # Sanitize filename — keep only the basename
+    safe_name = Path(file.filename).name
+    if not safe_name:
+        raise HTTPException(status_code=400, detail="Invalid filename")
+
+    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    dest = UPLOAD_DIR / safe_name
+
+    # Write uploaded file
+    content = await file.read()
+    dest.write_bytes(content)
+
+    log.info(f"Uploaded database file: {dest} ({len(content)} bytes)")
+
+    return {
+        "path": str(dest.resolve()),
+        "filename": safe_name,
+        "size": len(content),
+    }
 
 
 # -- Connection management --
@@ -118,16 +157,38 @@ async def list_connections() -> list[ConnectionInfo]:
 
 
 @router.delete("/connections/{name}")
-async def close_connection(name: str) -> dict[str, str]:
-    """Close and remove a database connection."""
+async def close_connection(name: str, delete_file: bool = False) -> dict[str, str]:
+    """
+    Close and remove a database connection.
+
+    For file-based adapters (e.g. SQLite), pass delete_file=true
+    to also delete the uploaded database file from the server.
+    """
     if name not in _connections:
         raise HTTPException(status_code=404, detail=f"Connection '{name}' not found")
 
-    await _connections[name].disconnect()
+    adapter = _connections[name]
+
+    # Check if we should delete the database file
+    file_deleted = False
+    if delete_file and hasattr(adapter, "path"):
+        db_path = Path(adapter.path)
+        if db_path.is_file():
+            await adapter.disconnect()
+            db_path.unlink()
+            file_deleted = True
+            log.info(f"Deleted database file: {db_path}")
+
+    if not file_deleted:
+        await adapter.disconnect()
+
     del _connections[name]
     log.info(f"Closed connection '{name}'")
 
-    return {"status": "disconnected", "name": name}
+    result = {"status": "disconnected", "name": name}
+    if file_deleted:
+        result["file_deleted"] = "true"
+    return result
 
 
 # -- Helper to get adapter --

@@ -132,8 +132,30 @@
               toggleMask
               class="w-full"
             />
+            <div v-else-if="field.type === 'file'" class="file-upload-field">
+              <div v-if="!uploadedFileName" class="file-drop-zone" @click="triggerFileInput(field.key)" @dragover.prevent @drop.prevent="onFileDrop($event, field.key)">
+                <i class="pi pi-upload text-2xl mb-2 opacity-40"></i>
+                <span class="text-sm opacity-60">Click to browse or drag & drop</span>
+                <span class="text-xs opacity-40 mt-1">.db, .sqlite, .sqlite3</span>
+              </div>
+              <div v-else class="file-selected">
+                <i class="pi pi-file text-lg mr-2"></i>
+                <div class="flex-1">
+                  <div class="font-semibold text-sm">{{ uploadedFileName }}</div>
+                  <div class="text-xs opacity-60">{{ uploadedFileSize }}</div>
+                </div>
+                <Button icon="pi pi-times" text size="small" severity="secondary" @click="clearUploadedFile(field.key)" v-tooltip="'Remove'" />
+              </div>
+              <div v-if="uploading" class="flex align-items-center gap-2 mt-2">
+                <i class="pi pi-spin pi-spinner"></i>
+                <span class="text-sm opacity-60">Uploading...</span>
+              </div>
+            </div>
           </div>
         </template>
+
+        <!-- Hidden file input (outside v-for to avoid array ref) -->
+        <input ref="fileInputRef" type="file" accept=".db,.sqlite,.sqlite3" class="hidden-file-input" @change="onFileInputChange" />
 
         <!-- Error -->
         <div v-if="connectionError" class="p-3 border-round bg-red-50 text-red-500 text-sm">
@@ -151,6 +173,18 @@
     <Dialog v-model:visible="showDataPreview" :header="selectedEntity || 'Data'" modal :style="{ width: '50rem', maxWidth: '90vw' }">
       <DataTable :value="previewData" :loading="loadingPreview" scrollable scrollHeight="400px" size="small" stripedRows>
         <Column v-for="col in previewColumns" :key="col" :field="col" :header="col" style="min-width: 120px" />
+        <Column header="" style="width: 3rem" frozen alignFrozen="right">
+          <template #body="{ data: record }">
+            <Button
+              icon="pi pi-plus-circle"
+              text
+              size="small"
+              severity="success"
+              v-tooltip.left="'Add to canvas'"
+              @click="addRecordToCanvas(record)"
+            />
+          </template>
+        </Column>
       </DataTable>
       <template #footer>
         <div class="flex justify-content-between align-items-center w-full">
@@ -159,12 +193,40 @@
         </div>
       </template>
     </Dialog>
+
+    <!-- Disconnect Confirm Dialog (for file-based adapters) -->
+    <Dialog v-model:visible="showDisconnectConfirm" header="Disconnect" modal :style="{ width: '24rem' }">
+      <div class="flex align-items-start gap-3">
+        <i class="pi pi-exclamation-triangle text-2xl text-yellow-500 mt-1"></i>
+        <div>
+          <p class="mb-3">Disconnect from <strong>{{ disconnectTargetName }}</strong>?</p>
+          <div class="flex align-items-center gap-2">
+            <Checkbox v-model="deleteFileOnDisconnect" :binary="true" inputId="delete-file" />
+            <label for="delete-file" class="text-sm">Also delete the uploaded database file from the server</label>
+          </div>
+        </div>
+      </div>
+      <template #footer>
+        <Button label="Cancel" text @click="showDisconnectConfirm = false" />
+        <Button label="Disconnect" severity="danger" icon="pi pi-times" @click="confirmDisconnect" />
+      </template>
+    </Dialog>
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, computed, watch, onMounted } from 'vue'
 import { adapterApi, ADAPTER_CONFIGS, type ConnectionInfo, type EntityStructure } from '../services/adapters'
+
+const emit = defineEmits<{
+  'add-to-canvas': [payload: {
+    record: Record<string, unknown>
+    connection: string
+    table: string
+    primaryKey: string | null
+    primaryKeyValue: string | null
+  }]
+}>()
 
 // State
 const loading = ref(false)
@@ -182,6 +244,18 @@ const entityStructure = ref<EntityStructure | null>(null)
 
 const showNewConnection = ref(false)
 const showDataPreview = ref(false)
+const showDisconnectConfirm = ref(false)
+
+// File upload state
+const uploading = ref(false)
+const uploadedFileName = ref('')
+const uploadedFileSize = ref('')
+const fileInputRef = ref<HTMLInputElement | null>(null)
+const pendingFileFieldKey = ref('')
+
+// Disconnect confirm state
+const disconnectTargetName = ref('')
+const deleteFileOnDisconnect = ref(false)
 
 const newConnection = ref({
   name: '',
@@ -221,6 +295,9 @@ function selectAdapter(adapter: string) {
     }
   }
   newConnection.value.config = config
+  // Reset file upload state when switching adapters
+  uploadedFileName.value = ''
+  uploadedFileSize.value = ''
 }
 
 async function refreshConnections() {
@@ -284,9 +361,27 @@ async function createConnection() {
   }
 }
 
-async function disconnectConnection(name: string) {
+function disconnectConnection(name: string) {
+  const conn = connections.value.find(c => c.name === name)
+  // For file-based adapters (sqlite), show confirm dialog with delete option
+  if (conn && conn.adapter === 'sqlite') {
+    disconnectTargetName.value = name
+    deleteFileOnDisconnect.value = false
+    showDisconnectConfirm.value = true
+    return
+  }
+  // For other adapters, disconnect directly
+  doDisconnect(name, false)
+}
+
+async function confirmDisconnect() {
+  showDisconnectConfirm.value = false
+  await doDisconnect(disconnectTargetName.value, deleteFileOnDisconnect.value)
+}
+
+async function doDisconnect(name: string, deleteFile: boolean) {
   try {
-    await adapterApi.closeConnection(name)
+    await adapterApi.closeConnection(name, deleteFile)
     await refreshConnections()
     if (activeConnection.value?.name === name) {
       activeConnection.value = null
@@ -333,6 +428,83 @@ async function loadDataPreview() {
   }
 }
 
+function addRecordToCanvas(record: Record<string, unknown>) {
+  if (!activeConnection.value || !selectedEntity.value) return
+
+  // Detect primary key and its value
+  let primaryKey: string | null = null
+  let primaryKeyValue: string | null = null
+  if (entityStructure.value?.primary_key) {
+    const pk = entityStructure.value.primary_key
+    primaryKey = Array.isArray(pk) ? pk[0] : pk
+    if (primaryKey && record[primaryKey] != null) {
+      primaryKeyValue = String(record[primaryKey])
+    }
+  }
+
+  emit('add-to-canvas', {
+    record,
+    connection: activeConnection.value.name,
+    table: selectedEntity.value,
+    primaryKey,
+    primaryKeyValue,
+  })
+}
+
+// -- File upload methods --
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+function triggerFileInput(fieldKey: string) {
+  pendingFileFieldKey.value = fieldKey
+  fileInputRef.value?.click()
+}
+
+async function handleFileUpload(file: File, fieldKey: string) {
+  uploading.value = true
+  try {
+    const result = await adapterApi.uploadDatabase(file)
+    newConnection.value.config[fieldKey] = result.path
+    uploadedFileName.value = result.filename
+    uploadedFileSize.value = formatFileSize(result.size)
+
+    // Auto-fill connection name if empty
+    if (!newConnection.value.name) {
+      newConnection.value.name = file.name.replace(/\.(db|sqlite|sqlite3)$/i, '')
+    }
+  } catch (error) {
+    console.error('Failed to upload file:', error)
+    connectionError.value = 'Failed to upload database file'
+  } finally {
+    uploading.value = false
+  }
+}
+
+function onFileInputChange(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (file && pendingFileFieldKey.value) {
+    handleFileUpload(file, pendingFileFieldKey.value)
+  }
+  // Reset input so the same file can be re-selected
+  input.value = ''
+}
+
+function onFileDrop(event: DragEvent, fieldKey: string) {
+  const file = event.dataTransfer?.files?.[0]
+  if (file) handleFileUpload(file, fieldKey)
+}
+
+function clearUploadedFile(fieldKey: string) {
+  newConnection.value.config[fieldKey] = ''
+  uploadedFileName.value = ''
+  uploadedFileSize.value = ''
+}
+
 watch(showDataPreview, (visible) => { if (visible) loadDataPreview() })
 
 onMounted(async () => {
@@ -375,6 +547,8 @@ onMounted(async () => {
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
+  max-height: 200px;
+  overflow-y: auto;
 }
 
 .connection-item, .entity-item {
@@ -449,6 +623,40 @@ onMounted(async () => {
   background: var(--p-highlight-background);
 }
 
+.file-upload-field {
+  position: relative;
+}
+
+.file-drop-zone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem;
+  border: 2px dashed var(--p-content-border-color);
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.file-drop-zone:hover {
+  border-color: var(--p-primary-color);
+  background: var(--p-highlight-background);
+}
+
+.file-selected {
+  display: flex;
+  align-items: center;
+  padding: 0.75rem;
+  border: 1px solid var(--p-primary-color);
+  border-radius: 8px;
+  background: var(--p-highlight-background);
+}
+
+.hidden-file-input {
+  display: none;
+}
+
 :deep(.p-password) {
   width: 100%;
 }
@@ -477,5 +685,18 @@ onMounted(async () => {
 
 :root.gde-dark .adapter-option.selected {
   background: rgba(16, 185, 129, 0.1);
+}
+
+:root.gde-dark .file-drop-zone {
+  border-color: #383838;
+}
+
+:root.gde-dark .file-drop-zone:hover {
+  border-color: var(--p-primary-color);
+  background: #2a2a2a;
+}
+
+:root.gde-dark .file-selected {
+  background: #2a2a2a;
 }
 </style>

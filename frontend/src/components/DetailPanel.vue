@@ -18,6 +18,15 @@
           <div class="item-id opacity-60 text-sm">{{ selectedNode.id }}</div>
         </div>
         <Button
+          v-if="selectedNode.data?.source"
+          icon="pi pi-expand"
+          size="small"
+          severity="info"
+          text
+          v-tooltip.bottom="'Expand linked records'"
+          @click="$emit('expand-links')"
+        />
+        <Button
           icon="pi pi-pencil"
           size="small"
           severity="secondary"
@@ -25,6 +34,15 @@
           v-tooltip.bottom="'Edit'"
           @click="$emit('edit')"
         />
+      </div>
+
+      <!-- Source indicator -->
+      <div v-if="selectedNode.data?.source" class="source-indicator">
+        <i class="pi pi-database mr-2"></i>
+        <span class="source-text">
+          {{ selectedNode.data.source.connection }} / {{ selectedNode.data.source.table }}
+          <span class="opacity-60"> #{{ selectedNode.data.source.key }}</span>
+        </span>
       </div>
 
       <!-- Data fields -->
@@ -94,7 +112,7 @@ import { computed } from 'vue'
 import type { NodeTypeDefinition, EdgeTypeDefinition } from '../services/fileService'
 
 // Visual-only fields injected by loadNodesFromStore() -- not user data
-const VISUAL_FIELDS = new Set(['label', 'color', 'node_type', 'displayType', 'displayValue', 'gdeNode'])
+const VISUAL_FIELDS = new Set(['label', 'color', 'node_type', 'displayType', 'displayValue', 'gdeNode', 'source'])
 
 interface Props {
   selectedNode: any | null
@@ -105,7 +123,7 @@ interface Props {
 }
 
 const props = defineProps<Props>()
-defineEmits(['edit'])
+defineEmits(['edit', 'expand-links'])
 
 function formatValue(val: unknown): string {
   if (val === null || val === undefined) return ''
@@ -265,6 +283,23 @@ const targetLabel = computed(() =>
   word-break: break-word;
   max-width: 200px;
   display: inline-block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.source-indicator {
+  display: flex;
+  align-items: center;
+  padding: 0.5rem 0.75rem;
+  margin-bottom: 1rem;
+  border-left: 3px solid var(--p-primary-color);
+  background: var(--p-highlight-background);
+  border-radius: 0 6px 6px 0;
+  font-size: 0.85rem;
+}
+
+.source-text {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

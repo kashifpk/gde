@@ -63,7 +63,7 @@ export interface AdapterConfig {
   fields: Array<{
     key: string
     label: string
-    type: 'text' | 'number' | 'password'
+    type: 'text' | 'number' | 'password' | 'file'
     default?: string | number
     required?: boolean
   }>
@@ -82,6 +82,14 @@ export const ADAPTER_CONFIGS: Record<string, AdapterConfig> = {
       { key: 'user', label: 'Username', type: 'text', default: 'postgres', required: true },
       { key: 'password', label: 'Password', type: 'password', required: false },
       { key: 'schema', label: 'Schema', type: 'text', default: 'public' },
+    ]
+  },
+  sqlite: {
+    name: 'sqlite',
+    label: 'SQLite',
+    icon: 'pi pi-file',
+    fields: [
+      { key: 'path', label: 'Database File', type: 'file', required: true },
     ]
   },
   arangodb: {
@@ -138,10 +146,24 @@ export const adapterApi = {
   },
 
   /**
-   * Close a database connection
+   * Close a database connection.
+   * Pass deleteFile=true to also delete an uploaded database file from the server.
    */
-  async closeConnection(name: string): Promise<{ status: string; name: string }> {
-    const response = await axios.delete(`${API_V2_BASE}/connections/${name}`)
+  async closeConnection(name: string, deleteFile = false): Promise<{ status: string; name: string }> {
+    const response = await axios.delete(`${API_V2_BASE}/connections/${name}`, {
+      params: deleteFile ? { delete_file: true } : undefined
+    })
+    return response.data
+  },
+
+  /**
+   * Upload a database file (e.g. SQLite .db) to the server.
+   * Returns the server-side path to use in connection config.
+   */
+  async uploadDatabase(file: File): Promise<{ path: string; filename: string; size: number }> {
+    const formData = new FormData()
+    formData.append('file', file)
+    const response = await axios.post(`${API_V2_BASE}/upload-database`, formData)
     return response.data
   },
 
