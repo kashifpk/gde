@@ -68,6 +68,11 @@ export interface Layout {
   positions: Record<string, { x: number; y: number }>
 }
 
+export interface PresentationConfig {
+  startNode: string       // node ID
+  expansionLevel: number  // 0 = start only, 1 = +neighbors, etc.
+}
+
 export interface GDEFile {
   gde: GDEFileMetadata
   connections: ConnectionConfig[]
@@ -77,6 +82,7 @@ export interface GDEFile {
   edges: EdgeData[]
   layout: Layout
   settings: Record<string, unknown>
+  presentation?: PresentationConfig
 }
 
 // File System Access API types

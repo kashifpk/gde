@@ -112,7 +112,7 @@ import { computed } from 'vue'
 import type { NodeTypeDefinition, EdgeTypeDefinition } from '../services/fileService'
 
 // Visual-only fields injected by loadNodesFromStore() -- not user data
-const VISUAL_FIELDS = new Set(['label', 'color', 'node_type', 'displayType', 'displayValue', 'gdeNode', 'source'])
+const VISUAL_FIELDS = new Set(['label', 'color', 'node_type', 'displayType', 'displayValue', 'gdeNode', 'source', '_hiddenNeighborCount'])
 
 interface Props {
   selectedNode: any | null

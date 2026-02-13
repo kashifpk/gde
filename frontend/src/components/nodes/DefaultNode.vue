@@ -13,7 +13,10 @@
     
     <!-- Node label -->
     <div class="node-label">{{ data.label }}</div>
-    
+
+    <!-- Frontier badge -->
+    <FrontierBadge :count="data._hiddenNeighborCount || 0" />
+
     <!-- Handles for connections -->
     <Handle 
       v-for="handle in handles" 
@@ -30,6 +33,7 @@
 import { computed } from 'vue'
 import { Handle, Position } from '@vue-flow/core'
 import type { NodeProps } from '@vue-flow/core'
+import FrontierBadge from './FrontierBadge.vue'
 
 interface Props extends NodeProps {
   data: {

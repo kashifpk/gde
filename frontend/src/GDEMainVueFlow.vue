@@ -17,6 +17,18 @@
             <InputIcon class="pi pi-search" />
             <InputText v-model="search" placeholder="Search nodes..." class="w-12rem" size="small" @keydown.enter.prevent="doSearch()" />
           </IconField>
+
+          <template v-if="appStore.presentation">
+            <Divider layout="vertical" />
+            <i class="pi pi-flag text-primary"></i>
+            <span class="text-sm font-medium" style="max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">{{ presentationStartNodeLabel }}</span>
+            <span class="text-sm opacity-60">Level:</span>
+            <Button icon="pi pi-minus" size="small" text severity="secondary" @click="onPresentationLevelChange(presentationLevel - 1)" :disabled="presentationLevel <= 0" />
+            <span class="text-sm font-semibold" style="min-width: 1.5rem; text-align: center;">{{ presentationLevel }}</span>
+            <Button icon="pi pi-plus" size="small" text severity="secondary" @click="onPresentationLevelChange(presentationLevel + 1)" />
+            <Button label="Reset" size="small" text severity="secondary" @click="onPresentationReset" v-tooltip.bottom="'Reset to configured level'" />
+            <Button label="Show All" size="small" text severity="warn" @click="onPresentationShowAll" v-tooltip.bottom="'Exit presentation mode'" />
+          </template>
         </div>
       </template>
 
@@ -137,7 +149,12 @@
     <div class="gde-statusbar">
       <span :class="{ 'text-red-500': hasError }">{{ statusMessage }}</span>
       <span class="ml-auto text-sm opacity-60">
-        Nodes: {{ vueFlowNodes.length }} | Edges: {{ vueFlowEdges.length }}
+        <template v-if="appStore.presentation">
+          Visible: {{ vueFlowNodes.length }}/{{ appStore.nodes.length }} | Edges: {{ vueFlowEdges.length }}/{{ appStore.edges.length }}
+        </template>
+        <template v-else>
+          Nodes: {{ vueFlowNodes.length }} | Edges: {{ vueFlowEdges.length }}
+        </template>
       </span>
     </div>
 
@@ -160,11 +177,19 @@
         @save="nodeEditorUpdated()"
       />
     </Dialog>
+
+    <!-- Selective Expand Dialog -->
+    <ExpandDialog
+      v-model:visible="showExpandDialog"
+      :parent-node-label="vueFlowNodes.find(n => n.id === expandDialogNodeId)?.data?.label || expandDialogNodeId"
+      :candidates="expandDialogCandidates"
+      @expand="onExpandDialogConfirm"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, computed, markRaw } from "vue";
+import { ref, onMounted, computed, markRaw, watch } from "vue";
 import { VueFlow, useVueFlow } from '@vue-flow/core'
 import { Background } from '@vue-flow/background'
 import { MiniMap } from '@vue-flow/minimap'
@@ -195,6 +220,7 @@ import { adapterApi } from './services/adapters'
 import NodeTypeManager from "./components/NodeTypeManager.vue";
 import FieldManager from "./components/FieldManager.vue";
 import DetailPanel from "./components/DetailPanel.vue";
+import ExpandDialog from "./components/ExpandDialog.vue";
 
 // Import node components
 import DefaultNode from './components/nodes/DefaultNode.vue'
@@ -233,6 +259,16 @@ const hasError = ref(false)
 // Graph State (local Vue Flow representation)
 const vueFlowNodes = ref<any[]>([])
 const vueFlowEdges = ref<any[]>([])
+
+// Presentation / Visibility State
+const visibleNodeIds = ref<Set<string>>(new Set())
+const initialVisibleNodeIds = ref<Set<string>>(new Set()) // immune to collapse
+const expandHistory = ref<Map<string, string[]>>(new Map()) // parentId → revealed childIds
+
+// Expand dialog state
+const showExpandDialog = ref(false)
+const expandDialogNodeId = ref<string>('')
+const expandDialogCandidates = ref<{ id: string; label: string; type: string; typeColor: string }[]>([])
 
 // Refs
 const graphWrapper = ref<HTMLElement | null>(null)
@@ -298,15 +334,212 @@ function getNodeLabel(node: NodeData): string {
   return String(node.data.label || node.data.name || node.id)
 }
 
+// --- Presentation / Visibility ---
+
+function buildAdjacencyList(): Map<string, Set<string>> {
+  const adj = new Map<string, Set<string>>()
+  for (const node of appStore.nodes) adj.set(node.id, new Set())
+  for (const edge of appStore.edges) {
+    adj.get(edge.source)?.add(edge.target)
+    adj.get(edge.target)?.add(edge.source)
+  }
+  return adj
+}
+
+function computeVisibleFromPresentation(): Set<string> {
+  const pres = appStore.presentation
+  if (!pres || pres.expansionLevel < 0)
+    return new Set(appStore.nodes.map(n => n.id))
+
+  const adj = buildAdjacencyList()
+  if (!adj.has(pres.startNode))
+    return new Set(appStore.nodes.map(n => n.id))
+
+  const visited = new Set<string>()
+  const queue: { id: string; depth: number }[] = [{ id: pres.startNode, depth: 0 }]
+  visited.add(pres.startNode)
+
+  while (queue.length > 0) {
+    const { id, depth } = queue.shift()!
+    if (depth < pres.expansionLevel) {
+      for (const neighbor of adj.get(id) || []) {
+        if (!visited.has(neighbor)) {
+          visited.add(neighbor)
+          queue.push({ id: neighbor, depth: depth + 1 })
+        }
+      }
+    }
+  }
+  return visited
+}
+
+function initializeVisibility() {
+  expandHistory.value = new Map()
+  const visible = computeVisibleFromPresentation()
+  visibleNodeIds.value = visible
+  initialVisibleNodeIds.value = new Set(visible)
+}
+
+function presentationActive(): boolean {
+  return visibleNodeIds.value.size > 0
+}
+
+function getHiddenNeighbors(nodeId: string): NodeData[] {
+  const adj = buildAdjacencyList()
+  const neighbors = adj.get(nodeId) || new Set()
+  return appStore.nodes.filter(n => neighbors.has(n.id) && !visibleNodeIds.value.has(n.id))
+}
+
+function expandNode(nodeId: string, selectedIds?: string[]) {
+  const hidden = getHiddenNeighbors(nodeId)
+  const toReveal = selectedIds
+    ? hidden.filter(n => selectedIds.includes(n.id))
+    : hidden
+
+  if (toReveal.length === 0) return
+
+  const parentVfNode = vueFlowNodes.value.find(n => n.id === nodeId)
+  const parentPos = parentVfNode?.position || { x: 0, y: 0 }
+  const positions = appStore.layout.positions
+  const radius = 250
+
+  const revealedIds: string[] = []
+  for (let i = 0; i < toReveal.length; i++) {
+    const n = toReveal[i]
+    visibleNodeIds.value.add(n.id)
+    revealedIds.push(n.id)
+
+    // Set position if none stored
+    if (!positions[n.id]) {
+      const angle = (2 * Math.PI * i) / toReveal.length
+      positions[n.id] = {
+        x: parentPos.x + radius * Math.cos(angle),
+        y: parentPos.y + radius * Math.sin(angle),
+      }
+    }
+  }
+
+  // Record in expand history
+  const existing = expandHistory.value.get(nodeId) || []
+  expandHistory.value.set(nodeId, [...existing, ...revealedIds])
+
+  loadNodesFromStore()
+  loadEdgesFromStore()
+}
+
+function collapseNode(nodeId: string) {
+  const children = expandHistory.value.get(nodeId)
+  if (!children || children.length === 0) return
+
+  // Collect all nodes to hide recursively
+  const toHide = new Set<string>()
+  const stack = [...children]
+  while (stack.length > 0) {
+    const cId = stack.pop()!
+    if (initialVisibleNodeIds.value.has(cId)) continue // don't hide initial nodes
+    if (toHide.has(cId)) continue
+    toHide.add(cId)
+    // Also collapse children of this node
+    const subChildren = expandHistory.value.get(cId)
+    if (subChildren) {
+      stack.push(...subChildren)
+      expandHistory.value.delete(cId)
+    }
+  }
+
+  // Remove from visibleNodeIds
+  for (const id of toHide) {
+    visibleNodeIds.value.delete(id)
+  }
+  expandHistory.value.delete(nodeId)
+
+  loadNodesFromStore()
+  loadEdgesFromStore()
+}
+
+function onGraphExpand(nodeId: string) {
+  const hidden = getHiddenNeighbors(nodeId)
+  if (hidden.length === 0) return
+
+  if (hidden.length === 1) {
+    expandNode(nodeId)
+  } else {
+    // Open selective expand dialog
+    expandDialogNodeId.value = nodeId
+    const parentVfNode = vueFlowNodes.value.find(n => n.id === nodeId)
+    expandDialogCandidates.value = hidden.map(n => ({
+      id: n.id,
+      label: getNodeLabel(n),
+      type: appStore.nodeTypesMap[n.type || 'default']?.name || n.type || 'default',
+      typeColor: appStore.getTypeColor(n.type || 'default'),
+    }))
+    showExpandDialog.value = true
+  }
+}
+
+function onExpandDialogConfirm(selectedIds: string[]) {
+  expandNode(expandDialogNodeId.value, selectedIds)
+}
+
+// Presentation toolbar controls
+const presentationLevel = ref(0)
+
+watch(() => appStore.presentation, (pres) => {
+  presentationLevel.value = pres?.expansionLevel ?? 0
+}, { immediate: true })
+
+function onPresentationLevelChange(newLevel: number) {
+  if (newLevel < 0) newLevel = 0
+  appStore.setExpansionLevel(newLevel)
+  presentationLevel.value = newLevel
+  initializeVisibility()
+  loadNodesFromStore()
+  loadEdgesFromStore()
+}
+
+function onPresentationReset() {
+  initializeVisibility()
+  loadNodesFromStore()
+  loadEdgesFromStore()
+}
+
+function onPresentationShowAll() {
+  appStore.clearPresentation()
+  visibleNodeIds.value = new Set(appStore.nodes.map(n => n.id))
+  initialVisibleNodeIds.value = new Set(visibleNodeIds.value)
+  expandHistory.value = new Map()
+  loadNodesFromStore()
+  loadEdgesFromStore()
+}
+
+const presentationStartNodeLabel = computed(() => {
+  const pres = appStore.presentation
+  if (!pres) return ''
+  const node = appStore.nodes.find(n => n.id === pres.startNode)
+  return node ? getNodeLabel(node) : pres.startNode
+})
+
 /**
  * Convert store nodes to Vue Flow format
  */
 function loadNodesFromStore() {
   const storeNodes = appStore.nodes
   const positions = appStore.layout.positions
+  const isPresenting = presentationActive()
+  const adj = isPresenting ? buildAdjacencyList() : null
 
-  vueFlowNodes.value = storeNodes.map((node: NodeData) => {
+  const nodesToShow = isPresenting
+    ? storeNodes.filter(n => visibleNodeIds.value.has(n.id))
+    : storeNodes
+
+  vueFlowNodes.value = nodesToShow.map((node: NodeData) => {
     const position = positions[node.id] || { x: 0, y: 0 }
+    let hiddenCount = 0
+    if (isPresenting && adj) {
+      for (const nId of adj.get(node.id) || []) {
+        if (!visibleNodeIds.value.has(nId)) hiddenCount++
+      }
+    }
     return {
       id: node.id,
       type: node.type || 'default',
@@ -315,7 +548,8 @@ function loadNodesFromStore() {
         ...node.data,
         label: getNodeLabel(node),
         color: appStore.getTypeColor(node.type || 'default'),
-        ...(node.source ? { source: node.source } : {})
+        ...(node.source ? { source: node.source } : {}),
+        _hiddenNeighborCount: hiddenCount,
       }
     }
   })
@@ -326,8 +560,13 @@ function loadNodesFromStore() {
  */
 function loadEdgesFromStore() {
   const storeEdges = appStore.edges
+  const isPresenting = presentationActive()
 
-  vueFlowEdges.value = storeEdges.map((edge: EdgeData) => {
+  const edgesToShow = isPresenting
+    ? storeEdges.filter(e => visibleNodeIds.value.has(e.source) && visibleNodeIds.value.has(e.target))
+    : storeEdges
+
+  vueFlowEdges.value = edgesToShow.map((edge: EdgeData) => {
     const data = { ...(edge.data || {}) }
     const label = data.label as string | undefined
     delete data.label
@@ -348,25 +587,43 @@ function loadEdgesFromStore() {
  * Save Vue Flow nodes back to store
  */
 function saveNodesToStore() {
-  const nodes: NodeData[] = vueFlowNodes.value.map(vfNode => {
+  // Build map of updates from visible Vue Flow nodes
+  const visibleUpdates = new Map<string, NodeData>()
+  const positions: Record<string, { x: number; y: number }> = {}
+
+  for (const vfNode of vueFlowNodes.value) {
     const data = { ...vfNode.data }
     const source = data.source
     delete data.source
-    return {
+    delete data._hiddenNeighborCount
+    delete data.label
+    delete data.color
+    visibleUpdates.set(vfNode.id, {
       id: vfNode.id,
       type: vfNode.type || 'default',
       data,
       ...(source ? { source } : {})
-    }
-  })
-
-  const positions: Record<string, { x: number; y: number }> = {}
-  for (const vfNode of vueFlowNodes.value) {
+    })
     positions[vfNode.id] = { x: vfNode.position.x, y: vfNode.position.y }
   }
 
-  appStore.setNodes(nodes)
-  appStore.currentFile!.layout.positions = positions
+  if (presentationActive()) {
+    // Merge: update visible nodes, keep hidden ones unchanged
+    const allNodes = appStore.nodes.map(n => visibleUpdates.get(n.id) || n)
+    // Add genuinely new nodes (created on canvas while presenting)
+    for (const vfNode of vueFlowNodes.value) {
+      if (!appStore.nodes.find(n => n.id === vfNode.id)) {
+        allNodes.push(visibleUpdates.get(vfNode.id)!)
+        visibleNodeIds.value.add(vfNode.id)
+      }
+    }
+    appStore.setNodes(allNodes)
+    // Merge positions (keep hidden node positions)
+    Object.assign(appStore.currentFile!.layout.positions, positions)
+  } else {
+    appStore.setNodes(Array.from(visibleUpdates.values()))
+    appStore.currentFile!.layout.positions = positions
+  }
 
   // Also save the current viewport
   const currentViewport = getViewport()
@@ -381,7 +638,7 @@ function saveNodesToStore() {
  * Save Vue Flow edges back to store
  */
 function saveEdgesToStore() {
-  const edges: EdgeData[] = vueFlowEdges.value.map(vfEdge => {
+  const visibleEdges: EdgeData[] = vueFlowEdges.value.map(vfEdge => {
     const data = { ...(vfEdge.data || {}) }
     // Persist label into data so it survives save/load round-trip
     if (vfEdge.label) {
@@ -398,7 +655,17 @@ function saveEdgesToStore() {
     }
   })
 
-  appStore.setEdges(edges)
+  if (presentationActive()) {
+    // Keep hidden edges, update/add visible ones
+    const visibleEdgeIds = new Set(visibleEdges.map(e => e.id))
+    const hiddenEdges = appStore.edges.filter(e =>
+      !visibleEdgeIds.has(e.id) &&
+      (!visibleNodeIds.value.has(e.source) || !visibleNodeIds.value.has(e.target))
+    )
+    appStore.setEdges([...visibleEdges, ...hiddenEdges])
+  } else {
+    appStore.setEdges(visibleEdges)
+  }
 }
 
 /**
@@ -415,6 +682,7 @@ function onBeforeSave() {
 function onFileOpened() {
   selectedNodeId.value = null
   selectedEdgeId.value = null
+  initializeVisibility()
   loadNodesFromStore()
   loadEdgesFromStore()
   setStatus(`Opened "${appStore.fileName}"`)
@@ -439,6 +707,9 @@ function onNewFile() {
   selectedEdgeId.value = null
   vueFlowNodes.value = []
   vueFlowEdges.value = []
+  visibleNodeIds.value = new Set()
+  initialVisibleNodeIds.value = new Set()
+  expandHistory.value = new Map()
   setStatus("New graph created")
 }
 
@@ -497,9 +768,43 @@ function onNodeContextMenu(event: any) {
 
   const vfNode = vueFlowNodes.value.find(n => n.id === event.node.id)
   const hasSource = !!vfNode?.data?.source
+  const nodeId = event.node.id
 
   // Build menu items dynamically
   const items: any[] = []
+
+  // Presentation expand/collapse items
+  if (presentationActive()) {
+    const hiddenNeighbors = getHiddenNeighbors(nodeId)
+    if (hiddenNeighbors.length > 0) {
+      items.push({
+        label: `Expand (${hiddenNeighbors.length} hidden)`,
+        icon: 'pi pi-plus-circle',
+        command: () => onGraphExpand(nodeId)
+      })
+    }
+    if (expandHistory.value.has(nodeId) && expandHistory.value.get(nodeId)!.length > 0) {
+      items.push({
+        label: 'Collapse',
+        icon: 'pi pi-minus-circle',
+        command: () => collapseNode(nodeId)
+      })
+    }
+  }
+
+  // Set as start node (always available)
+  items.push({
+    label: 'Set as start node',
+    icon: 'pi pi-flag',
+    command: () => {
+      appStore.setStartNode(nodeId, 0)
+      initializeVisibility()
+      loadNodesFromStore()
+      loadEdgesFromStore()
+    }
+  })
+
+  if (items.length > 0) items.push({ separator: true })
 
   if (hasSource) {
     items.push({
@@ -569,6 +874,7 @@ function onCanvasDoubleClick(event: MouseEvent) {
     })
 
     const newNode = createNewNode('default', position)
+    visibleNodeIds.value.add(newNode.id)
     vueFlowNodes.value.push(newNode)
     saveNodesToStore()
 
@@ -629,6 +935,7 @@ function onDrop(event: DragEvent) {
   })
 
   const newNode = createNewNode(type, position, { label: label || 'New Node' })
+  visibleNodeIds.value.add(newNode.id)
   vueFlowNodes.value.push(newNode)
   saveNodesToStore()
 
@@ -804,6 +1111,7 @@ function onAddRecordToCanvas(payload: {
   }
 
   const newNode = createNewNode('default', position, nodeData)
+  visibleNodeIds.value.add(newNode.id)
   vueFlowNodes.value.push(newNode)
   saveNodesToStore()
 
@@ -914,6 +1222,7 @@ async function onExpandLinks() {
 
     // Add all new nodes and edges
     if (newNodes.length > 0) {
+      for (const nn of newNodes) visibleNodeIds.value.add(nn.id)
       vueFlowNodes.value.push(...newNodes)
       saveNodesToStore()
     }
@@ -944,6 +1253,16 @@ function deleteSelected() {
     vueFlowNodes.value = vueFlowNodes.value.filter(n => n.id !== nodeId)
     vueFlowEdges.value = vueFlowEdges.value.filter(e => e.source !== nodeId && e.target !== nodeId)
     selectedNodeId.value = null
+
+    // Clean up visibility tracking
+    visibleNodeIds.value.delete(nodeId)
+    initialVisibleNodeIds.value.delete(nodeId)
+    expandHistory.value.delete(nodeId)
+    for (const [, children] of expandHistory.value) {
+      const idx = children.indexOf(nodeId)
+      if (idx !== -1) children.splice(idx, 1)
+    }
+
     saveNodesToStore()
     saveEdgesToStore()
     setStatus("Node deleted")

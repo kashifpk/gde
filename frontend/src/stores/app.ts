@@ -15,7 +15,8 @@ import {
   type EdgeTypeDefinition,
   type NodeData,
   type EdgeData,
-  type Layout
+  type Layout,
+  type PresentationConfig
 } from '../services/fileService'
 import {
   defaultNodeTypes,
@@ -66,6 +67,9 @@ export const useAppStore = defineStore('gde', () => {
   const layout = computed<Layout>(() =>
     currentFile.value?.layout || { viewport: { x: 0, y: 0, zoom: 1 }, positions: {} }
   )
+
+  // Computed: presentation config from current file
+  const presentation = computed(() => currentFile.value?.presentation ?? null)
 
   /**
    * Create a new empty file
@@ -269,6 +273,34 @@ export const useAppStore = defineStore('gde', () => {
   }
 
   /**
+   * Set or clear presentation config
+   */
+  function setPresentation(config: PresentationConfig | null) {
+    if (!currentFile.value) return
+    if (config) {
+      currentFile.value.presentation = config
+    } else {
+      delete currentFile.value.presentation
+    }
+    markDirty()
+  }
+
+  function setStartNode(nodeId: string, level = 0) {
+    setPresentation({ startNode: nodeId, expansionLevel: level })
+  }
+
+  function setExpansionLevel(level: number) {
+    if (currentFile.value?.presentation) {
+      currentFile.value.presentation.expansionLevel = level
+      markDirty()
+    }
+  }
+
+  function clearPresentation() {
+    setPresentation(null)
+  }
+
+  /**
    * Initialize the store (create a new empty file)
    */
   function init() {
@@ -291,6 +323,7 @@ export const useAppStore = defineStore('gde', () => {
     nodes,
     edges,
     layout,
+    presentation,
 
     // File actions
     newFile,
@@ -306,6 +339,12 @@ export const useAppStore = defineStore('gde', () => {
     setLayout,
     setNodePosition,
     setViewport,
+
+    // Presentation
+    setPresentation,
+    setStartNode,
+    setExpansionLevel,
+    clearPresentation,
 
     // Type management
     addNodeType,

@@ -10,6 +10,9 @@
       <div class="org-name">{{ data.label }}</div>
     </div>
     
+    <!-- Frontier badge -->
+    <FrontierBadge :count="data._hiddenNeighborCount || 0" />
+
     <!-- Organization details -->
     <div class="org-details">
       <div v-if="orgData.type" class="org-type">
@@ -36,6 +39,7 @@
 import { computed } from 'vue'
 import { Handle, Position } from '@vue-flow/core'
 import type { NodeProps } from '@vue-flow/core'
+import FrontierBadge from './FrontierBadge.vue'
 
 interface Props extends NodeProps {
   data: {
