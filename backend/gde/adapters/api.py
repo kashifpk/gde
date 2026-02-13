@@ -5,6 +5,7 @@ Provides a unified REST API for connecting to and querying different
 database backends through the adapter interface.
 """
 
+import json
 import logging
 import os
 from pathlib import Path
@@ -25,6 +26,9 @@ _connections: dict[str, DatabaseAdapter] = {}
 
 # Directory for uploaded database files
 UPLOAD_DIR = Path(os.environ.get("GDE_UPLOAD_DIR", "data/uploads"))
+
+# Path for global types file
+GLOBAL_TYPES_FILE = Path(os.environ.get("GDE_GLOBAL_TYPES_FILE", "data/global-types.json"))
 
 
 class ConnectionConfig(BaseModel):
@@ -57,6 +61,50 @@ class QueryRequest(BaseModel):
 async def get_adapters() -> list[str]:
     """List available adapter types."""
     return list_available_adapters()
+
+
+# -- Global types --
+
+
+class GlobalTypesData(BaseModel):
+    """Global node and edge type definitions."""
+
+    nodeTypes: list[dict[str, Any]] = []
+    edgeTypes: list[dict[str, Any]] = []
+
+
+def _read_global_types() -> dict[str, Any]:
+    """Read global types from JSON file."""
+    if GLOBAL_TYPES_FILE.is_file():
+        try:
+            return json.loads(GLOBAL_TYPES_FILE.read_text())
+        except (json.JSONDecodeError, OSError) as e:
+            log.warning(f"Failed to read global types file: {e}")
+    return {"nodeTypes": [], "edgeTypes": []}
+
+
+def _write_global_types(data: dict[str, Any]) -> None:
+    """Write global types to JSON file."""
+    GLOBAL_TYPES_FILE.parent.mkdir(parents=True, exist_ok=True)
+    GLOBAL_TYPES_FILE.write_text(json.dumps(data, indent=2))
+
+
+@router.get("/global-types")
+async def get_global_types() -> GlobalTypesData:
+    """Get global node and edge type definitions."""
+    data = _read_global_types()
+    return GlobalTypesData(**data)
+
+
+@router.put("/global-types")
+async def save_global_types(types: GlobalTypesData) -> dict[str, str]:
+    """Save global node and edge type definitions."""
+    _write_global_types(types.model_dump())
+    log.info(
+        f"Saved global types: {len(types.nodeTypes)} node types, "
+        f"{len(types.edgeTypes)} edge types"
+    )
+    return {"status": "saved"}
 
 
 # -- File upload --

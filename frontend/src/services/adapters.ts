@@ -291,6 +291,22 @@ export const adapterApi = {
       `${API_V2_BASE}/connections/${connectionName}/entities/${entity}/records/${recordId}`
     )
     return response.data
+  },
+
+  /**
+   * Get global type definitions
+   */
+  async getGlobalTypes(): Promise<{ nodeTypes: Record<string, unknown>[]; edgeTypes: Record<string, unknown>[] }> {
+    const response = await axios.get(`${API_V2_BASE}/global-types`)
+    return response.data
+  },
+
+  /**
+   * Save global type definitions
+   */
+  async saveGlobalTypes(data: { nodeTypes: Record<string, unknown>[]; edgeTypes: Record<string, unknown>[] }): Promise<{ status: string }> {
+    const response = await axios.put(`${API_V2_BASE}/global-types`, data)
+    return response.data
   }
 }
 

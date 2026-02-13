@@ -3,6 +3,7 @@
  *
  * Manages file state, node/edge types, and application settings.
  * Graph data is stored in files using the browser's File System Access API.
+ * Global types are persisted on the backend as a JSON file.
  */
 
 import { defineStore } from 'pinia'
@@ -26,6 +27,7 @@ import {
   getNodeTypeColor,
   getNodeTypeIcon
 } from '../defaultTypes'
+import { adapterApi } from '../services/adapters'
 
 export const useAppStore = defineStore('gde', () => {
   // File state
@@ -33,16 +35,42 @@ export const useAppStore = defineStore('gde', () => {
   const fileHandle = ref<FileSystemFileHandle | null>(null)
   const isDirty = ref(false)
 
-  // Computed: merged node types (defaults + file custom types)
+  // Global types (persisted via backend API → data/global-types.json)
+  const globalNodeTypes = ref<NodeTypeDefinition[]>([])
+  const globalEdgeTypes = ref<EdgeTypeDefinition[]>([])
+
+  async function loadGlobalTypes() {
+    try {
+      const data = await adapterApi.getGlobalTypes()
+      globalNodeTypes.value = (data.nodeTypes || []) as NodeTypeDefinition[]
+      globalEdgeTypes.value = (data.edgeTypes || []) as EdgeTypeDefinition[]
+    } catch (e) {
+      // Backend may be unavailable — global types just stay empty
+      console.warn('Could not load global types from backend:', e)
+    }
+  }
+
+  async function saveGlobalTypesToBackend() {
+    try {
+      await adapterApi.saveGlobalTypes({
+        nodeTypes: globalNodeTypes.value as unknown as Record<string, unknown>[],
+        edgeTypes: globalEdgeTypes.value as unknown as Record<string, unknown>[],
+      })
+    } catch (e) {
+      console.error('Failed to save global types to backend:', e)
+    }
+  }
+
+  // Computed: merged node types (defaults + global + file custom types)
   const nodeTypes = computed<NodeTypeDefinition[]>(() => {
-    if (!currentFile.value) return defaultNodeTypes
-    return mergeNodeTypes(currentFile.value.nodeTypes || [])
+    const fileTypes = currentFile.value?.nodeTypes || []
+    return mergeNodeTypes(fileTypes, globalNodeTypes.value)
   })
 
-  // Computed: merged edge types (defaults + file custom types)
+  // Computed: merged edge types (defaults + global + file custom types)
   const edgeTypes = computed<EdgeTypeDefinition[]>(() => {
-    if (!currentFile.value) return defaultEdgeTypes
-    return mergeEdgeTypes(currentFile.value.edgeTypes || [])
+    const fileTypes = currentFile.value?.edgeTypes || []
+    return mergeEdgeTypes(fileTypes, globalEdgeTypes.value)
   })
 
   // Computed: node types as a map for quick lookup
@@ -258,10 +286,43 @@ export const useAppStore = defineStore('gde', () => {
     }
   }
 
+  // Global type management (persisted via backend)
+  async function addGlobalNodeType(type: NodeTypeDefinition) {
+    const idx = globalNodeTypes.value.findIndex(t => t.id === type.id)
+    if (idx >= 0) {
+      globalNodeTypes.value[idx] = type
+    } else {
+      globalNodeTypes.value.push(type)
+    }
+    await saveGlobalTypesToBackend()
+  }
+
+  async function removeGlobalNodeType(typeId: string) {
+    globalNodeTypes.value = globalNodeTypes.value.filter(t => t.id !== typeId)
+    await saveGlobalTypesToBackend()
+  }
+
+  async function addGlobalEdgeType(type: EdgeTypeDefinition) {
+    const idx = globalEdgeTypes.value.findIndex(t => t.id === type.id)
+    if (idx >= 0) {
+      globalEdgeTypes.value[idx] = type
+    } else {
+      globalEdgeTypes.value.push(type)
+    }
+    await saveGlobalTypesToBackend()
+  }
+
+  async function removeGlobalEdgeType(typeId: string) {
+    globalEdgeTypes.value = globalEdgeTypes.value.filter(t => t.id !== typeId)
+    await saveGlobalTypesToBackend()
+  }
+
   /**
    * Get color for a node type
    */
   function getTypeColor(typeId: string): string {
+    const merged = nodeTypesMap.value[typeId]
+    if (merged) return merged.color
     return getNodeTypeColor(typeId, currentFile.value?.nodeTypes || [])
   }
 
@@ -269,6 +330,8 @@ export const useAppStore = defineStore('gde', () => {
    * Get icon for a node type
    */
   function getTypeIcon(typeId: string): string {
+    const merged = nodeTypesMap.value[typeId]
+    if (merged) return merged.icon
     return getNodeTypeIcon(typeId, currentFile.value?.nodeTypes || [])
   }
 
@@ -301,12 +364,13 @@ export const useAppStore = defineStore('gde', () => {
   }
 
   /**
-   * Initialize the store (create a new empty file)
+   * Initialize the store (create a new empty file, load global types)
    */
   function init() {
     if (!currentFile.value) {
       newFile()
     }
+    loadGlobalTypes()
   }
 
   return {
@@ -314,6 +378,8 @@ export const useAppStore = defineStore('gde', () => {
     currentFile,
     fileHandle,
     isDirty,
+    globalNodeTypes,
+    globalEdgeTypes,
 
     // Computed
     nodeTypes,
@@ -346,11 +412,19 @@ export const useAppStore = defineStore('gde', () => {
     setExpansionLevel,
     clearPresentation,
 
-    // Type management
+    // Type management (file-level)
     addNodeType,
     removeNodeType,
     addEdgeType,
     removeEdgeType,
+
+    // Global type management (backend-persisted)
+    loadGlobalTypes,
+    addGlobalNodeType,
+    removeGlobalNodeType,
+    addGlobalEdgeType,
+    removeGlobalEdgeType,
+
     getTypeColor,
     getTypeIcon,
 

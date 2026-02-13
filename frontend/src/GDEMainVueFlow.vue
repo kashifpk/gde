@@ -231,8 +231,8 @@ import ImageNode from './components/nodes/ImageNode.vue'
 import GeneralNode from './components/nodes/GeneralNode.vue'
 import TitledNode from './components/nodes/TitledNode.vue'
 
-// Node type registry for Vue Flow
-const nodeComponentTypes = {
+// Node type registry for Vue Flow — unknown types fall back to IconNode
+const baseNodeComponentTypes: Record<string, any> = {
   default: markRaw(DefaultNode),
   person: markRaw(PersonNode),
   organization: markRaw(OrganizationNode),
@@ -241,6 +241,12 @@ const nodeComponentTypes = {
   general: markRaw(GeneralNode),
   titled: markRaw(TitledNode),
 }
+
+const nodeComponentTypes = new Proxy(baseNodeComponentTypes, {
+  get(target, prop: string) {
+    return target[prop] || target['icon']
+  }
+})
 
 // App store
 const appStore = useAppStore()
@@ -534,6 +540,7 @@ function loadNodesFromStore() {
 
   vueFlowNodes.value = nodesToShow.map((node: NodeData) => {
     const position = positions[node.id] || { x: 0, y: 0 }
+    const typeDef = appStore.nodeTypesMap[node.type || 'default']
     let hiddenCount = 0
     if (isPresenting && adj) {
       for (const nId of adj.get(node.id) || []) {
@@ -548,6 +555,7 @@ function loadNodesFromStore() {
         ...node.data,
         label: getNodeLabel(node),
         color: appStore.getTypeColor(node.type || 'default'),
+        icon: (node.data.icon as string) || typeDef?.icon || 'circle',
         ...(node.source ? { source: node.source } : {}),
         _hiddenNeighborCount: hiddenCount,
       }
@@ -598,6 +606,10 @@ function saveNodesToStore() {
     delete data._hiddenNeighborCount
     delete data.label
     delete data.color
+    // Only strip icon if the type doesn't have it as a user data field
+    const typeDef = appStore.nodeTypesMap[vfNode.type || 'default']
+    const hasIconField = typeDef?.fields?.some((f: any) => f.name === 'icon')
+    if (!hasIconField) delete data.icon
     visibleUpdates.set(vfNode.id, {
       id: vfNode.id,
       type: vfNode.type || 'default',
@@ -1030,9 +1042,11 @@ function nodeEditorUpdated() {
       if (vfNode) {
         const nodeType = nodeObj.value.node_type as string || currentNodeType.value
         vfNode.type = nodeType
+        const updatedTypeDef = appStore.nodeTypesMap[nodeType]
         vfNode.data = {
           ...nodeObj.value,
-          color: appStore.getTypeColor(nodeType)
+          color: appStore.getTypeColor(nodeType),
+          icon: (nodeObj.value.icon as string) || updatedTypeDef?.icon || 'circle',
         }
         delete vfNode.data.id
         // Recalculate label from titleField

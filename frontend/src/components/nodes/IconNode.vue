@@ -6,8 +6,7 @@
   >
     <!-- Icon circle -->
     <div class="icon-circle" :style="circleStyle">
-      <i v-if="data.icon" :class="data.icon" class="icon-display" />
-      <i v-else class="pi pi-star icon-display" />
+      <LucideIcon :name="data.icon || 'star'" :size="26" color="#ffffff" />
     </div>
     
     <!-- Icon label -->
@@ -33,6 +32,7 @@ import { computed } from 'vue'
 import { Handle, Position } from '@vue-flow/core'
 import type { NodeProps } from '@vue-flow/core'
 import FrontierBadge from './FrontierBadge.vue'
+import LucideIcon from '../LucideIcon.vue'
 
 interface Props extends NodeProps {
   data: {

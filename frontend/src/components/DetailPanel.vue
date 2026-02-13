@@ -11,7 +11,7 @@
       <!-- Type header -->
       <div class="detail-header">
         <div class="type-badge" :style="{ background: selectedNode.data?.color || '#6366f1' }">
-          <i :class="nodeTypeDef?.icon || 'pi pi-circle'"></i>
+          <LucideIcon :name="nodeTypeDef?.icon || 'circle'" :size="16" color="white" />
         </div>
         <div class="header-info">
           <div class="type-name">{{ nodeTypeDef?.name || selectedNode.type || 'Node' }}</div>
@@ -110,9 +110,10 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { NodeTypeDefinition, EdgeTypeDefinition } from '../services/fileService'
+import LucideIcon from './LucideIcon.vue'
 
 // Visual-only fields injected by loadNodesFromStore() -- not user data
-const VISUAL_FIELDS = new Set(['label', 'color', 'node_type', 'displayType', 'displayValue', 'gdeNode', 'source', '_hiddenNeighborCount'])
+const VISUAL_FIELDS = new Set(['label', 'color', 'icon', 'node_type', 'displayType', 'displayValue', 'gdeNode', 'source', '_hiddenNeighborCount'])
 
 interface Props {
   selectedNode: any | null

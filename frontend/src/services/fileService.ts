@@ -32,6 +32,7 @@ export interface NodeTypeDefinition {
   color: string
   titleField: string
   fields: FieldDefinition[]
+  group?: string
 }
 
 export interface EdgeTypeDefinition {

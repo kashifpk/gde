@@ -15,7 +15,7 @@
         <template #value="slotProps">
           <div v-if="slotProps.value" class="flex align-items-center gap-2">
             <div class="node-type-icon" :style="{ background: store.getTypeColor(slotProps.value) }">
-              <i :class="store.getTypeIcon(slotProps.value)"></i>
+              <LucideIcon :name="store.getTypeIcon(slotProps.value)" :size="14" color="white" />
             </div>
             <span>{{ getNodeTypeName(slotProps.value) }}</span>
           </div>
@@ -24,7 +24,7 @@
         <template #option="slotProps">
           <div class="flex align-items-center gap-2">
             <div class="node-type-icon" :style="{ background: slotProps.option.color }">
-              <i :class="slotProps.option.icon"></i>
+              <LucideIcon :name="slotProps.option.icon" :size="14" color="white" />
             </div>
             <span>{{ slotProps.option.name }}</span>
           </div>
@@ -56,8 +56,22 @@
           {{ field.name }}
           <span v-if="field.required" class="text-red-500">*</span>
         </label>
+        <!-- Icon field: show picker button -->
+        <div v-if="field.name === 'icon' && (field.type === 'string' || !field.type)" class="flex align-items-center gap-2">
+          <div class="icon-preview" :style="{ background: store.getTypeColor(selectedNodeType) }">
+            <LucideIcon :name="(fieldsData[field.name] as string) || 'star'" :size="18" color="white" />
+          </div>
+          <Button
+            :label="(fieldsData[field.name] as string) || 'Choose icon'"
+            icon="pi pi-search"
+            size="small"
+            severity="secondary"
+            outlined
+            @click="openIconPicker(field.name)"
+          />
+        </div>
         <InputText
-          v-if="field.type === 'string' || !field.type"
+          v-else-if="field.type === 'string' || !field.type"
           :id="field.name"
           v-model="fieldsData[field.name]"
           class="w-full"
@@ -102,6 +116,13 @@
         @click="save()"
       />
     </div>
+
+    <!-- Icon Picker -->
+    <IconPicker
+      v-model:visible="showIconPicker"
+      :selected="(fieldsData[iconPickerField] as string) || ''"
+      @select="onIconSelected"
+    />
   </div>
 </template>
 
@@ -109,6 +130,20 @@
 import { onMounted, ref, computed, watch } from "vue"
 import { useAppStore } from '../stores/app'
 import type { FieldDefinition } from '../services/fileService'
+import LucideIcon from './LucideIcon.vue'
+import IconPicker from './IconPicker.vue'
+
+const showIconPicker = ref(false)
+const iconPickerField = ref('')
+
+function openIconPicker(fieldName: string) {
+  iconPickerField.value = fieldName
+  showIconPicker.value = true
+}
+
+function onIconSelected(iconName: string) {
+  fieldsData.value[iconPickerField.value] = iconName
+}
 
 interface Props {
   modelValue: Record<string, unknown>
@@ -224,6 +259,16 @@ const save = () => {
   justify-content: center;
   color: white;
   font-size: 12px;
+}
+
+.icon-preview {
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
 }
 
 .p-message-error {

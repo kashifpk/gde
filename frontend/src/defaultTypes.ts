@@ -11,9 +11,10 @@ export const defaultNodeTypes: NodeTypeDefinition[] = [
   {
     id: 'default',
     name: 'Default',
-    icon: 'pi pi-circle',
+    icon: 'circle',
     color: '#6366f1',
     titleField: 'label',
+    group: 'General',
     fields: [
       { name: 'label', type: 'string', required: true }
     ]
@@ -21,9 +22,10 @@ export const defaultNodeTypes: NodeTypeDefinition[] = [
   {
     id: 'person',
     name: 'Person',
-    icon: 'pi pi-user',
+    icon: 'user',
     color: '#22c55e',
     titleField: 'name',
+    group: 'People',
     fields: [
       { name: 'name', type: 'string', required: true },
       { name: 'email', type: 'string', format: 'email' },
@@ -34,9 +36,10 @@ export const defaultNodeTypes: NodeTypeDefinition[] = [
   {
     id: 'organization',
     name: 'Organization',
-    icon: 'pi pi-building',
+    icon: 'building-2',
     color: '#f59e0b',
     titleField: 'name',
+    group: 'People',
     fields: [
       { name: 'name', type: 'string', required: true },
       { name: 'industry', type: 'string' },
@@ -47,9 +50,10 @@ export const defaultNodeTypes: NodeTypeDefinition[] = [
   {
     id: 'titled',
     name: 'Titled',
-    icon: 'pi pi-file',
+    icon: 'bookmark',
     color: '#8b5cf6',
     titleField: 'title',
+    group: 'Content',
     fields: [
       { name: 'title', type: 'string', required: true },
       { name: 'content', type: 'text' }
@@ -58,9 +62,10 @@ export const defaultNodeTypes: NodeTypeDefinition[] = [
   {
     id: 'general',
     name: 'General',
-    icon: 'pi pi-box',
+    icon: 'box',
     color: '#64748b',
     titleField: 'label',
+    group: 'General',
     fields: [
       { name: 'label', type: 'string', required: true },
       { name: 'content', type: 'text' }
@@ -69,20 +74,22 @@ export const defaultNodeTypes: NodeTypeDefinition[] = [
   {
     id: 'icon',
     name: 'Icon',
-    icon: 'pi pi-star',
+    icon: 'star',
     color: '#ec4899',
     titleField: 'label',
+    group: 'General',
     fields: [
       { name: 'label', type: 'string', required: true },
-      { name: 'icon', type: 'string', default: 'pi pi-star' }
+      { name: 'icon', type: 'string', default: 'star' }
     ]
   },
   {
     id: 'image',
     name: 'Image',
-    icon: 'pi pi-image',
+    icon: 'image',
     color: '#3b82f6',
     titleField: 'label',
+    group: 'Content',
     fields: [
       { name: 'label', type: 'string', required: true },
       { name: 'imageUrl', type: 'string', format: 'url' },
@@ -92,9 +99,10 @@ export const defaultNodeTypes: NodeTypeDefinition[] = [
   {
     id: 'location',
     name: 'Location',
-    icon: 'pi pi-map-marker',
+    icon: 'map-pin',
     color: '#ef4444',
     titleField: 'name',
+    group: 'Places',
     fields: [
       { name: 'name', type: 'string', required: true },
       { name: 'address', type: 'string' },
@@ -105,9 +113,10 @@ export const defaultNodeTypes: NodeTypeDefinition[] = [
   {
     id: 'event',
     name: 'Event',
-    icon: 'pi pi-calendar',
+    icon: 'calendar',
     color: '#06b6d4',
     titleField: 'name',
+    group: 'Events',
     fields: [
       { name: 'name', type: 'string', required: true },
       { name: 'date', type: 'string', format: 'date' },
@@ -117,9 +126,10 @@ export const defaultNodeTypes: NodeTypeDefinition[] = [
   {
     id: 'document',
     name: 'Document',
-    icon: 'pi pi-file-edit',
+    icon: 'file-text',
     color: '#84cc16',
     titleField: 'title',
+    group: 'Content',
     fields: [
       { name: 'title', type: 'string', required: true },
       { name: 'content', type: 'text' },
@@ -189,18 +199,22 @@ export function getDefaultEdgeType(id: string): EdgeTypeDefinition | undefined {
 }
 
 /**
- * Merge custom types with defaults (custom types override defaults with same ID)
+ * Merge custom types with defaults.
+ * Priority: defaults < globalTypes < fileTypes
  */
-export function mergeNodeTypes(customTypes: NodeTypeDefinition[]): NodeTypeDefinition[] {
+export function mergeNodeTypes(
+  fileTypes: NodeTypeDefinition[],
+  globalTypes: NodeTypeDefinition[] = []
+): NodeTypeDefinition[] {
   const typeMap = new Map<string, NodeTypeDefinition>()
 
-  // Add defaults first
   for (const type of defaultNodeTypes) {
     typeMap.set(type.id, type)
   }
-
-  // Override with custom types
-  for (const type of customTypes) {
+  for (const type of globalTypes) {
+    typeMap.set(type.id, type)
+  }
+  for (const type of fileTypes) {
     typeMap.set(type.id, type)
   }
 
@@ -210,16 +224,19 @@ export function mergeNodeTypes(customTypes: NodeTypeDefinition[]): NodeTypeDefin
 /**
  * Merge custom edge types with defaults
  */
-export function mergeEdgeTypes(customTypes: EdgeTypeDefinition[]): EdgeTypeDefinition[] {
+export function mergeEdgeTypes(
+  fileTypes: EdgeTypeDefinition[],
+  globalTypes: EdgeTypeDefinition[] = []
+): EdgeTypeDefinition[] {
   const typeMap = new Map<string, EdgeTypeDefinition>()
 
-  // Add defaults first
   for (const type of defaultEdgeTypes) {
     typeMap.set(type.id, type)
   }
-
-  // Override with custom types
-  for (const type of customTypes) {
+  for (const type of globalTypes) {
+    typeMap.set(type.id, type)
+  }
+  for (const type of fileTypes) {
     typeMap.set(type.id, type)
   }
 
@@ -245,5 +262,5 @@ export function getNodeTypeIcon(typeId: string, customTypes: NodeTypeDefinition[
   if (custom) return custom.icon
 
   const defaultType = defaultNodeTypes.find(t => t.id === typeId)
-  return defaultType?.icon || 'pi pi-circle'
+  return defaultType?.icon || 'circle'
 }
