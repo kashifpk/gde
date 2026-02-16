@@ -42,6 +42,14 @@
             @click="linkMode = !linkMode"
           />
           <Divider layout="vertical" />
+          <Button
+            icon="pi pi-code"
+            :severity="showQueryDialog ? 'primary' : 'secondary'"
+            text
+            size="small"
+            @click="showQueryDialog = !showQueryDialog"
+            v-tooltip.bottom="'Query'"
+          />
           <ThemeToggle />
           <Button
             icon="pi pi-bars"
@@ -185,6 +193,13 @@
       :candidates="expandDialogCandidates"
       @expand="onExpandDialogConfirm"
     />
+
+    <!-- Query Dialog -->
+    <QueryPanel
+      v-model:visible="showQueryDialog"
+      @add-to-canvas="onAddRecordToCanvas"
+      @add-graph-pattern="onAddGraphPattern"
+    />
   </div>
 </template>
 
@@ -221,6 +236,7 @@ import NodeTypeManager from "./components/NodeTypeManager.vue";
 import FieldManager from "./components/FieldManager.vue";
 import DetailPanel from "./components/DetailPanel.vue";
 import ExpandDialog from "./components/ExpandDialog.vue";
+import QueryPanel from "./components/QueryPanel.vue";
 
 // Import node components
 import DefaultNode from './components/nodes/DefaultNode.vue'
@@ -256,6 +272,7 @@ const { fitView, screenToFlowCoordinate, setViewport, getViewport } = useVueFlow
 
 // UI State
 const showRightPanel = ref(true)
+const showQueryDialog = ref(false)
 const activeTab = ref('details')
 const linkMode = ref(false)
 const search = ref("")
@@ -1134,6 +1151,109 @@ function onAddRecordToCanvas(payload: {
   selectedEdgeId.value = null
   activeTab.value = 'details'
   setStatus(`Added ${table} record to canvas`)
+}
+
+/**
+ * Handle adding a graph pattern (vertices + edges) from a query result row
+ */
+function onAddGraphPattern(payload: {
+  connection: string
+  vertices: Array<{
+    record: Record<string, unknown>
+    table: string
+    primaryKey: string
+    primaryKeyValue: string
+  }>
+  edges: Array<{
+    record: Record<string, unknown>
+    label: string
+    sourceId: string
+    targetId: string
+  }>
+}) {
+  const { connection, vertices, edges } = payload
+
+  // Map vertex source ID (e.g. AGE _id or ArangoDB _id) → canvas node id
+  const vertexToNodeId = new Map<string, string>()
+
+  // Viewport center for positioning new nodes
+  const graphEl = graphWrapper.value
+  const centerX = graphEl ? graphEl.clientWidth / 2 : 400
+  const centerY = graphEl ? graphEl.clientHeight / 2 : 300
+  const center = screenToFlowCoordinate({ x: centerX, y: centerY })
+
+  const newNodes: any[] = []
+  const radius = 200
+
+  for (let i = 0; i < vertices.length; i++) {
+    const v = vertices[i]
+    const sourceKey = v.primaryKeyValue
+
+    // Already processed in this batch?
+    if (vertexToNodeId.has(sourceKey)) continue
+
+    // Already on canvas?
+    const existing = vueFlowNodes.value.find(n =>
+      n.data?.source?.connection === connection &&
+      n.data?.source?.table === v.table &&
+      n.data?.source?.key === sourceKey
+    )
+    if (existing) {
+      vertexToNodeId.set(sourceKey, existing.id)
+      continue
+    }
+
+    // Position radially around center
+    const angle = (2 * Math.PI * i) / vertices.length
+    const position = {
+      x: center.x + radius * Math.cos(angle) + (Math.random() - 0.5) * 50,
+      y: center.y + radius * Math.sin(angle) + (Math.random() - 0.5) * 50,
+    }
+
+    const labelValue = v.record.name || v.record.title || v.record.label || v.record._key || v.record._id || v.table
+    const nodeData: Record<string, unknown> = {
+      ...v.record,
+      label: String(labelValue),
+      source: { connection, table: v.table, key: sourceKey }
+    }
+
+    const newNode = createNewNode('default', position, nodeData)
+    newNodes.push(newNode)
+    vertexToNodeId.set(sourceKey, newNode.id)
+  }
+
+  if (newNodes.length > 0) {
+    for (const nn of newNodes) visibleNodeIds.value.add(nn.id)
+    vueFlowNodes.value.push(...newNodes)
+    saveNodesToStore()
+  }
+
+  // Add edges between vertices
+  const newEdges: any[] = []
+  for (const e of edges) {
+    const sourceNodeId = vertexToNodeId.get(e.sourceId)
+    const targetNodeId = vertexToNodeId.get(e.targetId)
+    if (!sourceNodeId || !targetNodeId) continue
+
+    // Check if edge already exists between these nodes
+    const edgeExists = vueFlowEdges.value.some(existing =>
+      (existing.source === sourceNodeId && existing.target === targetNodeId) ||
+      (existing.source === targetNodeId && existing.target === sourceNodeId)
+    )
+    if (!edgeExists) {
+      const newEdge = createNewEdge(sourceNodeId, targetNodeId)
+      newEdge.label = e.label
+      newEdge.data = { ...e.record }
+      newEdges.push(newEdge)
+    }
+  }
+
+  if (newEdges.length > 0) {
+    vueFlowEdges.value.push(...newEdges)
+    saveEdgesToStore()
+  }
+
+  setStatus(`Added ${newNodes.length} nodes, ${newEdges.length} edges from query`)
 }
 
 /**
