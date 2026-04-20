@@ -1,158 +1,157 @@
 # Apache AGE Adapter — Status & Plan
 
-Handoff document from the age-forge session (2026-04-20). This explains what just landed in GDE's AGE adapter, the decision for a second (model-aware) adapter, and what remains to be done.
+This document tracks GDE's Apache AGE adapter: what has landed, the
+schema-driven design we're building toward, and what remains to be done.
 
 ## Context
 
 - `/MyWork/Projects/age-forge/age-orm` is a Python ORM for Apache AGE, currently at v0.2.0 (Pydantic v2 models, query builder, sync+async, relationships, events, bulk import).
-- GDE is the chosen viewer for age-orm (no separate AGE UI will be built). Integration is via GDE's adapter pattern.
-- GDE already has an `age` adapter at `backend/gde/adapters/age.py` (uncommitted on top of commit `b3813d4`). It connects via psycopg3 async and uses AGE's native Cypher through `ag_catalog.cypher()`.
+- GDE is the chosen viewer for age-orm (no separate AGE UI will be built).
+- GDE has an `age` adapter at `backend/gde/adapters/age.py` connecting via psycopg3 async and executing Cypher through `ag_catalog.cypher()`.
 
-## What just landed in this repo
+## Design decision: one adapter, optional schema JSON
 
-**File:** `backend/gde/adapters/age.py` (uncommitted).
+Earlier we considered either a single "sampling" adapter or a pair (raw `age` + a model-aware `age-orm` that imports user Python). Both were rejected.
 
-**Change:** Fixed a Cypher-injection bug in the filter builder and hardened all label / property-name interpolations.
+**The chosen design: a single `age` adapter that accepts an *optional* JSON Schema document describing the graph.**
 
-**Before (vulnerable):**
-```python
-# get_data filter clause — values interpolated into Cypher with no escaping
-for key, value in filters.items():
-    if isinstance(value, str):
-        conditions.append(f"n.{key} = '{value}'")
-    else:
-        conditions.append(f"n.{key} = {value}")
-```
+- When schema is absent → existing sampling behavior.
+- When schema is present → structure / validation / typed-field rendering come from the schema.
+- The schema is *data*, not code. GDE does not import user Python.
+- The schema is format-agnostic. age-orm provides an exporter; users of other ORMs (or none) can hand-write one.
 
-**After:**
-- Added `_IDENT_RE` + `_check_ident(name, kind)` — validates Cypher identifiers (labels, property keys) against `^[A-Za-z_][A-Za-z0-9_]*$` and raises `ValueError` otherwise.
-- Added `_cypher_literal(val)` — formats Python values (None, bool, int, float, str, list, dict) as safely-escaped Cypher literals. Strings get quote/backslash/newline/tab/CR escaping.
-- `get_data` filters now validate keys and escape values via these helpers.
-- `create_record` and `update_record` now use the same helpers (replacing the prior `json.dumps(v)` shortcut, which was close but not strictly Cypher-correct for edge cases).
-- `get_structure`, `get_data`, `get_record`, `get_linked_data` (including `link_entity`), `create_record`, `update_record`, `delete_record` all call `_check_ident(entity_name, "label")` at entry.
+### Why this beats the two-adapter split
 
-**Smoke-test:**
-```
-_cypher_literal("O'Brien")   → 'O\\'Brien'
-_cypher_literal("line\nbreak") → 'line\\nbreak'
-_check_ident("Person")       → OK
-_check_ident("1bad")         → ValueError
-_check_ident("bad; DROP")    → ValueError
-```
-
-**Not touched (deliberately):**
-- `graph_name` interpolation in SQL (it comes from adapter-construction config, not per-request input — different trust boundary). Optional defense-in-depth: validate in `__init__`.
-- `_cypher()`'s `columns` / `col_types` args — only populated internally within the adapter. Not a boundary.
-- `execute_query` — user-submitted Cypher is passed through verbatim, which is the intended REPL behavior. The `_parse_return_columns` helper already falls back to `col{i}` for non-identifier expressions.
-
-## Decision: two adapters, not a hybrid
-
-After weighing a hybrid "model-aware when models are passed, sampling otherwise" design vs. two separate adapters, **two adapters won**:
-
-| Adapter key | Class | Purpose |
+| | Two adapters | Single + schema JSON |
 |---|---|---|
-| `age` | `AGEAdapter` (exists) | Raw psycopg3. Works on any AGE graph with zero config. Introspection by sampling + `ag_catalog`. Data exploration path. |
-| `age-orm` | `AGEOrmAdapter` (new) | Loads a user-specified Python module of `Vertex` / `Edge` model classes. Drives schema / validation / CRUD through age-orm. Registered-model-only. |
+| Hosted deployment safety | Clean split | No code execution at all |
+| UX | "Which adapter?" per connection | One adapter, optional schema field |
+| Language lock-in | Python / age-orm only | Any producer of the JSON |
+| Coupling | GDE depends on age-orm package | GDE has no age-orm dependency |
+| Drift visibility | Silent until runtime | File timestamp / versioned export |
+| Validators | Full Pydantic | ~90% via JSON Schema keywords |
 
-**Why split:**
-- Config shapes are fundamentally different (models_path vs. no models_path).
-- Feature sets diverge cleanly — model-aware can lean all-in on Pydantic validation, typed CRUD, relationship-driven linked-data, form generation. Raw stays lean.
-- Clear mental model for the user: "have models → pick `age-orm`. Just browsing → pick `age`."
-- Each evolves on its own axis. Raw adapter tracks introspection improvements; model-aware tracks age-orm versions.
+The validator gap is narrow in practice — `enum`, `pattern`, `format`, `minimum`/`maximum`, `required`, `minLength`, etc. cover most real-world rules. Arbitrary Python validators that don't round-trip to JSON Schema stay in age-orm server-side, outside GDE's path.
 
-**Why NOT inherit `AGEOrmAdapter` from `AGEAdapter`:** the two will diverge, and a shared base class will become fragile. Instead, extract shared primitives — `_parse_agtype`, `_check_ident`, `_cypher_literal`, `_setup_connection`, the `_sql`/`_cypher` helpers — into `backend/gde/adapters/_age_common.py` and have both adapters compose them.
+### Why not make AGEOrmAdapter anyway
 
-## Why the second adapter is worth building — AGE's schema gap
+Because the work it would do in the backend — consuming Pydantic model metadata — is exactly what consuming a JSON Schema does, except it also forces GDE to `importlib` user files. We lose all of the wins above for no additional capability GDE can actually expose through an HTTP API.
 
-This is the strongest technical reason for the split, and it should inform the design.
+## What has landed
 
-**AGE does not enforce any property schema.** A vertex with label `Person` can have any keys with any types. There is no:
-- JSON Schema / JSON-Schema-like validator
-- `CREATE CONSTRAINT` / node-key constraints
-- Property existence constraints (Neo4j's `ASSERT exists(n.name)`)
-- Uniqueness constraints at the property level (only the implicit graphid is unique)
-- Typed properties — `properties` is a single agtype blob per row
+### On top of commit b3813d4
 
-**What AGE does expose (all the `age` adapter has to work with):**
+| Commit | Change |
+|---|---|
+| `074766c` | Add ArangoDB and Apache AGE adapters (AGE hardened against Cypher injection: `_check_ident` + `_cypher_literal` applied across all Cypher-construction paths) |
+| `bafbccc` | Validate `graph_name` in `AGEAdapter.__init__` — graph name interpolates into SQL with no bind, same regex as labels |
+| `7b3f8eb` | Extract `backend/gde/adapters/_age_common.py`: `_check_ident`, `_cypher_literal`, `_parse_agtype`, `_parse_return_columns`, `_vertex_to_record`, `_edge_to_record`, `_setup_age_connection`, plus `_IDENT_RE` / `_AGTYPE_RE` / `_TYPE_MAP` |
 
-| Surface | Shape | Gives you |
-|---|---|---|
-| `ag_catalog.ag_graph` | PG table | Graph name, namespace, graphid |
-| `ag_catalog.ag_label` | PG table | Per-graph labels: name, kind (`'v'` / `'e'`), physical table, seq_name |
-| `<graph_ns>.<label_name>` | PG table | `id` (agtype), `properties` (agtype). Edges add `start_id`, `end_id`. |
-| `ag_catalog.age_*` helpers | PG functions | `create_graph`, `drop_graph`, `create_vlabel`, `create_elabel`, `create_property_index` (AGE 1.5+) |
+The shared module is ready to host the schema helpers (JSON-Schema → `EntityStructure`, field-level validation, relationship lookup) without adding them to `age.py` itself.
 
-**Consequence:** the raw adapter must infer a "schema" by sampling live rows. This is structurally lossy — nullable fields missing from the sample get dropped, and type inference is wrong whenever rows disagree (`age: 30` on one row, `age: "thirty"` on another). There is no fix for this within the raw adapter.
+## The schema document
 
-**The age-orm adapter solves this.** Pydantic models ARE the schema: exact field names, types, nullability, defaults, validators, enums. That's deterministic schema the raw path literally cannot produce.
+### Shape
 
-A second-order benefit: server-side enforcement can only come from PostgreSQL-level CHECK constraints on the agtype `properties` column. It's non-idiomatic and fragile. Treat as last-resort if ever needed.
+```json
+{
+  "graphName": "social",
+  "exportedAt": "2026-04-20T14:22:01Z",
+  "exporterVersion": "age-orm 0.2.0",
+  "vertices": {
+    "Person": {
+      "type": "object",
+      "required": ["name"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "age":  { "type": "integer", "minimum": 0 },
+        "role": { "type": "string", "enum": ["admin", "user", "guest"] }
+      }
+    }
+  },
+  "edges": {
+    "KNOWS": {
+      "type": "object",
+      "from": "Person",
+      "to": "Person",
+      "properties": {
+        "since": { "type": "string", "format": "date" }
+      }
+    }
+  },
+  "relationships": [
+    {
+      "from": "Person",
+      "via": "KNOWS",
+      "to": "Person",
+      "name": "friends",
+      "cardinality": "many"
+    }
+  ]
+}
+```
 
-## What remains to be done in GDE
+### Conventions layered on JSON Schema
 
-### Immediate (before the `age-orm` adapter)
+- `vertices[label]` → a standard JSON Schema object. Every key inside `properties` becomes a field on the label.
+- `edges[label]` → same, with two extra keys: `from` (source vertex label) and `to` (target vertex label).
+- `relationships[]` → a convenience layer on top: named traversals exposed in the detail-panel "linked data" view.
+- Any `vertex`/`edge` schema may include `"additionalProperties": true` if the ORM allows drift; GDE uses it as a hint to keep the sampling path active for that label.
 
-- [ ] **Commit the current uncommitted adapter work** as the baseline. That includes `age.py`, `arangodb.py`, and the `adapters/__init__.py` registry changes already made. The injection fix described above is part of this commit. Suggested message: `Harden AGE adapter: validate identifiers, escape Cypher literals`.
-- [ ] Optional defense-in-depth: validate `graph_name` in `AGEAdapter.__init__` (same regex as labels — graph names are identifiers too).
+### Why separate from pure JSON Schema
 
-### Scaffold `AGEOrmAdapter`
+JSON Schema has no native vocabulary for "this is a graph." Rather than shoe-horn it into `$defs` or invent a custom dialect, GDE owns the top-level document shape. `vertices[X]` is pure JSON Schema, but the envelope is GDE-specific. Trade: producers can't point a generic validator at the whole document, but each sub-schema remains validate-able with any JSON Schema library.
 
-- [ ] Add `age-orm` as a backend dependency: `uv add age-orm` in `backend/`. Expect Python 3.12+; GDE currently requires 3.13, so that's fine.
-- [ ] Create `backend/gde/adapters/age_orm.py` with `AGEOrmAdapter(DatabaseAdapter)`.
-- [ ] Config shape:
-  ```python
-  AGEOrmAdapter(
-      host=..., port=..., database=..., user=..., password=...,
-      graph_name="social",
-      models_path="/abs/path/to/models.py",  # or dotted module, see below
-  )
-  ```
-- [ ] On `connect()`:
-  1. `importlib.util.spec_from_file_location` to load the file (if path-based) OR `importlib.import_module` (if dotted).
-  2. Walk the module dict, collect `Vertex` / `Edge` subclasses.
-  3. Build `{label: ModelClass}` map keyed on `__label__`.
-  4. Instantiate `age_orm.Database(...)` and `graph = db.graph(graph_name, create=False)`.
-- [ ] Implement methods:
-  - `list_entities()` → **union** of registered model labels and `ag_catalog.ag_label` (so labels written outside the models still show up).
-  - `get_structure()` → from Pydantic schema when a model exists; fall back to the shared sampling introspection helper otherwise.
-  - `get_data()` → `graph.query(Model).filter(...).all()` if the label is registered; else delegate to sampling path.
-  - `get_linked_data()` → use age-orm `relationship()` descriptors if declared on the model; else delegate.
-  - `create_record` / `update_record` / `delete_record` → instantiate the model, validate via Pydantic, call `graph.add / update / delete`.
-  - `execute_query()` → raw Cypher through age-orm's `graph.cypher(...)` — the REPL stays Cypher-level for both adapters (no age-orm query-builder in the query panel).
-- [ ] Register in `backend/gde/adapters/__init__.py`:
-  ```python
-  from .age_orm import AGEOrmAdapter
-  ADAPTERS["age-orm"] = AGEOrmAdapter
-  ```
+## Remaining work in GDE
 
-### Refactor
+### Immediate (this branch)
 
-- [ ] Create `backend/gde/adapters/_age_common.py`. Move shared helpers: `_parse_agtype`, `_vertex_to_record`, `_edge_to_record`, `_check_ident`, `_cypher_literal`, `_setup_connection`, `_IDENT_RE`, `_AGTYPE_RE`, `_TYPE_MAP`, `_parse_return_columns`. Both adapters import from it.
-- [ ] Decide ID convention for the URL path. age-orm models have a `_graph_id` (int). The raw adapter uses AGE's `id(n)` (also int). Keep `record_id: str` at the HTTP boundary and parse to int in each adapter — same as today.
+- [x] `graph_name` validation in `AGEAdapter.__init__`
+- [x] Extract `_age_common.py` shared helpers
+- [ ] **Add the `jsonschema` dependency** (`uv add jsonschema`)
+- [ ] **Extend `AGEAdapter` config:** accept `schema_path: str | None = None` and/or `schema_json: dict | None = None`. Exactly one may be set.
+- [ ] **Schema loader** in `_age_common.py`:
+  - `_load_schema(path_or_dict) -> GraphSchema` (a dataclass or TypedDict)
+  - Validate envelope structure on load (graphName, vertices, edges present and well-typed)
+  - Compile per-vertex / per-edge JSON Schemas with `jsonschema.Draft202012Validator`
+- [ ] **Integrate into `AGEAdapter`:**
+  - `list_entities()` → union of schema-declared labels and `ag_catalog.ag_label`
+  - `get_structure()` → derive from schema if label is declared; fall back to sampling otherwise
+  - `get_linked_data()` → use schema `relationships[]` when present; fall back to edge-label traversal
+  - `create_record` / `update_record` → validate payload against vertex/edge schema before issuing Cypher
+  - `delete_record` → unchanged
+  - `execute_query` → unchanged (raw Cypher, no schema involvement)
+- [ ] **Extend `EntityStructure`** to carry JSON-Schema-derived hints (enum options, min/max, regex pattern) so the frontend can render richer inputs.
 
 ### Frontend follow-ups
 
-- [ ] Connection-config UI needs to accept `models_path` when adapter is `age-orm`. Hide the field for `age`.
-- [ ] Detail-panel form: if the adapter returns a Pydantic-derived `EntityStructure` (required fields, enums, validators), generate proper form inputs (dropdowns for enums, required markers, type-aware widgets) instead of free-text.
-- [ ] Query panel: no change required — Cypher for both adapters. Confirm syntax highlighting works with the age-orm adapter.
+- [ ] Connection-config form: optional "Schema file (JSON)" field under the `age` adapter. Accept file upload or path — on submit, POST schema contents inline via `schema_json` in the connection payload.
+- [ ] Detail-panel form generation: when `EntityStructure` carries enum / pattern / min-max hints, render proper widgets (select, validated text, numeric input with bounds, required markers).
+- [ ] Indicator in the detail panel: "Schema: social.json · exported 2026-04-20" when a schema is loaded, vs. "Inferred from samples" otherwise.
 
 ### Testing
 
-- [ ] Unit tests for `AGEOrmAdapter` with a models fixture + real AGE via podman compose (see age-forge `containers/podman-compose-quick.yml`).
-- [ ] End-to-end: open GDE → configure `age-orm` adapter pointing at a models file → list entities, browse data, edit a record, run a Cypher query.
+- [ ] Unit tests for `_age_common._load_schema` against well-formed and malformed documents.
+- [ ] Unit tests for JSON-Schema-driven CRUD validation (valid create accepted, invalid create rejected with field-level error).
+- [ ] End-to-end: AGE container (age-forge podman-compose), connect with and without schema, verify structure / validation / relationships.
+
+### External (age-forge repo)
+
+- [ ] `age-orm export-schema --graph social --out schema.json` CLI producing the envelope above. Lives in age-orm, not GDE.
 
 ## Open questions
 
-- **Model drift.** If someone adds a property to a vertex via Cypher without updating the model, the `age-orm` adapter's `get_structure` won't show it. Options: (a) "refresh from live data" button that merges sampled fields into the model-derived structure, (b) always merge as a secondary signal. Defer until seen in practice.
-- **Hosted multi-tenant.** Importing user-supplied Python files is fine for self-hosted GDE (user owns the file). If GDE ever becomes hosted, the `age-orm` adapter needs sandboxing or a sandboxed models-DSL — don't expose it naively.
-- **Models-module discovery format.** File path vs. dotted module. Suggest starting with absolute file path (more predictable for desktop users) and adding dotted-module support later if a Python-package workflow emerges.
+- **Multiple schemas per graph.** A team may want separate views of the same graph (e.g., "admin view" with more fields exposed than "reader view"). Defer — connection-per-schema handles it trivially for now.
+- **Schema staleness.** If models change but the file isn't re-exported, GDE shows the old shape. Mitigation: surface `exportedAt` in the UI; teams can wire `age-orm export-schema` into CI.
+- **Additive sampling.** Even with a schema, should GDE still merge fields it sees in live data that the schema doesn't mention? Probably yes, marked as "(unschematized)" — defer until a user asks.
+- **Hosted multi-tenant.** Schema-only input means this is safe to expose — no Python import path. Tracked as resolved.
 
 ## Pointers
 
 - age-orm source: `/MyWork/Projects/age-forge/age-orm/age_orm/`
-- age-orm docs: `https://age-forge.github.io/docs/`
-- age-forge project notes & benchmarks: `/MyWork/Projects/age-forge/`
-- Existing GDE adapter under modification: `backend/gde/adapters/age.py`
+- age-orm docs: https://age-forge.github.io/docs/
+- Existing GDE adapter: `backend/gde/adapters/age.py`
+- Shared helpers (new): `backend/gde/adapters/_age_common.py`
 - Adapter base interface: `backend/gde/adapters/base.py`
 - Adapter registry: `backend/gde/adapters/__init__.py`
-- AGE container (for local testing): `/MyWork/Projects/age-forge/containers/podman-compose-quick.yml` — AGE at `localhost:5433`, user `ageuser`, password `agepassword`, db `agedb`.
+- AGE container for local testing: `/MyWork/Projects/age-forge/containers/podman-compose-quick.yml` — AGE at `localhost:5433`, user `ageuser`, password `agepassword`, db `agedb`.
