@@ -179,7 +179,7 @@ class AGEAdapter(DatabaseAdapter):
         self.database = database
         self.user = user
         self.password = password
-        self.graph_name = graph_name
+        self.graph_name = _check_ident(graph_name, "graph name")
         self._pool: AsyncConnectionPool | None = None
 
     def _dsn(self) -> str:
