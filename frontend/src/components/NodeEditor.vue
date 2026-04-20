@@ -101,6 +101,110 @@
       </div>
     </div>
 
+    <!-- Extra Data Section (nodes only) -->
+    <Panel
+      v-if="props.nodeType !== 'edge'"
+      :header="`Extra Data (${extraFields.length} field${extraFields.length !== 1 ? 's' : ''})`"
+      toggleable
+      :collapsed="!extraDataExpanded"
+      @update:collapsed="extraDataExpanded = !$event"
+      class="mb-3"
+    >
+      <template #icons>
+        <SelectButton
+          v-model="extraDataMode"
+          :options="extraDataModeOptions"
+          optionLabel="label"
+          optionValue="value"
+          :allowEmpty="false"
+          class="extra-data-mode-toggle"
+          @change="onModeSwitch"
+        />
+      </template>
+
+      <!-- DB source info -->
+      <div v-if="dbEntityStructure" class="db-source-info mb-2">
+        <i class="pi pi-database"></i>
+        Field types from: <strong>{{ dbEntityStructure.name }}</strong>
+      </div>
+
+      <!-- Structured mode -->
+      <div v-if="extraDataMode === 'structured'">
+        <div v-for="(field, index) in extraFields" :key="index" class="extra-field-row mb-3">
+          <div class="flex align-items-center gap-2 mb-1">
+            <InputText
+              v-model="field.name"
+              placeholder="Field name"
+              class="flex-grow-1"
+              size="small"
+            />
+            <Select
+              v-model="field.type"
+              :options="extraFieldTypeOptions"
+              optionLabel="label"
+              optionValue="value"
+              placeholder="Type"
+              class="extra-field-type-select"
+              size="small"
+            />
+            <Button
+              icon="pi pi-trash"
+              severity="danger"
+              text
+              size="small"
+              @click="extraFields.splice(index, 1)"
+            />
+          </div>
+          <!-- Value input based on type -->
+          <Textarea
+            v-if="field.type === 'text'"
+            v-model="field.value"
+            class="w-full"
+            rows="2"
+            placeholder="Value"
+            size="small"
+          />
+          <InputNumber
+            v-else-if="field.type === 'number'"
+            v-model="field.value"
+            class="w-full"
+            size="small"
+          />
+          <div v-else-if="field.type === 'boolean'" class="flex align-items-center gap-2 mt-1">
+            <Checkbox v-model="field.value" :binary="true" />
+            <span class="text-sm">{{ field.value ? 'true' : 'false' }}</span>
+          </div>
+          <InputText
+            v-else
+            v-model="field.value"
+            class="w-full"
+            placeholder="Value"
+            size="small"
+          />
+        </div>
+        <Button
+          label="Add Field"
+          icon="pi pi-plus"
+          severity="secondary"
+          text
+          size="small"
+          @click="extraFields.push({ name: '', type: 'string', value: '' })"
+        />
+      </div>
+
+      <!-- JSON mode -->
+      <div v-else>
+        <Codemirror
+          v-model="extraJsonText"
+          :style="{ height: '150px' }"
+          :extensions="codemirrorExtensions"
+        />
+        <div v-if="jsonError" class="json-error mt-1">
+          <i class="pi pi-exclamation-triangle"></i> {{ jsonError }}
+        </div>
+      </div>
+    </Panel>
+
     <!-- Action Buttons -->
     <div class="flex justify-content-end gap-2 mt-4">
       <Button
@@ -132,6 +236,13 @@ import { useAppStore } from '../stores/app'
 import type { FieldDefinition } from '../services/fileService'
 import LucideIcon from './LucideIcon.vue'
 import IconPicker from './IconPicker.vue'
+import { Codemirror } from "vue-codemirror"
+import { json as jsonLang } from "@codemirror/lang-json"
+import { oneDark } from "@codemirror/theme-one-dark"
+import { adapterApi } from '../services/adapters'
+import type { EntityStructure } from '../services/adapters'
+
+const codemirrorExtensions = [jsonLang(), oneDark]
 
 const showIconPicker = ref(false)
 const iconPickerField = ref('')
@@ -159,6 +270,31 @@ const errorMessage = ref("")
 const fieldsData = ref<Record<string, unknown>>({})
 const selectedEdgeType = ref('default')
 const selectedNodeType = ref('default')
+
+// Extra data state
+const extraDataMode = ref<'structured' | 'json'>('structured')
+const extraFields = ref<Array<{ name: string; type: string; value: unknown }>>([])
+const extraJsonText = ref('{}')
+const jsonError = ref('')
+const extraDataExpanded = ref(false)
+const dbEntityStructure = ref<EntityStructure | null>(null)
+
+const VISUAL_FIELDS = new Set([
+  'label', 'color', 'icon', 'node_type', 'displayType', 'displayValue',
+  'gdeNode', 'source', '_hiddenNeighborCount', 'id'
+])
+
+const extraFieldTypeOptions = [
+  { label: 'String', value: 'string' },
+  { label: 'Number', value: 'number' },
+  { label: 'Text', value: 'text' },
+  { label: 'Boolean', value: 'boolean' }
+]
+
+const extraDataModeOptions = [
+  { label: 'Fields', value: 'structured' },
+  { label: 'JSON', value: 'json' }
+]
 
 // Edge type options for SelectButton
 const edgeTypeOptions = [
@@ -200,7 +336,112 @@ const onNodeTypeChange = () => {
   fieldsData.value.node_type = selectedNodeType.value
 }
 
-onMounted(() => {
+// --- Extra data helpers ---
+
+function getSchemaFieldNames(): Set<string> {
+  const names = new Set<string>()
+  for (const f of currentFields.value) {
+    names.add(f.name)
+  }
+  return names
+}
+
+function inferFieldType(value: unknown): string {
+  if (typeof value === 'number') return 'number'
+  if (typeof value === 'boolean') return 'boolean'
+  if (typeof value === 'string' && value.length > 100) return 'text'
+  return 'string'
+}
+
+function mapDbType(dbType: string): string {
+  const t = dbType.toUpperCase()
+  if (t.includes('INT') || t.includes('REAL') || t.includes('FLOAT') || t.includes('DOUBLE') || t.includes('NUMERIC') || t.includes('DECIMAL')) return 'number'
+  if (t.includes('BOOL')) return 'boolean'
+  if (t.includes('TEXT') || t.includes('CLOB')) return 'text'
+  return 'string'
+}
+
+function initExtraFields() {
+  const schemaFields = getSchemaFieldNames()
+  const extras: Array<{ name: string; type: string; value: unknown }> = []
+
+  for (const [key, value] of Object.entries(fieldsData.value)) {
+    if (VISUAL_FIELDS.has(key) || schemaFields.has(key)) continue
+    let type = inferFieldType(value)
+    // If we have DB structure, use it for type
+    if (dbEntityStructure.value) {
+      const dbField = dbEntityStructure.value.fields.find(f => f.name === key)
+      if (dbField) type = mapDbType(dbField.type)
+    }
+    extras.push({ name: key, type, value: value ?? '' })
+  }
+
+  extraFields.value = extras
+  if (extras.length > 0) {
+    extraDataExpanded.value = true
+  }
+  syncExtraFieldsToJson()
+}
+
+function syncExtraFieldsToJson() {
+  const obj: Record<string, unknown> = {}
+  for (const f of extraFields.value) {
+    if (f.name) obj[f.name] = f.value
+  }
+  extraJsonText.value = JSON.stringify(obj, null, 2)
+  jsonError.value = ''
+}
+
+function syncJsonToExtraFields(): boolean {
+  try {
+    const obj = JSON.parse(extraJsonText.value)
+    if (typeof obj !== 'object' || obj === null || Array.isArray(obj)) {
+      jsonError.value = 'Must be a JSON object'
+      return false
+    }
+    const newFields: Array<{ name: string; type: string; value: unknown }> = []
+    for (const [key, value] of Object.entries(obj)) {
+      // Preserve type from existing field if present
+      const existing = extraFields.value.find(f => f.name === key)
+      newFields.push({
+        name: key,
+        type: existing?.type || inferFieldType(value),
+        value: value ?? ''
+      })
+    }
+    extraFields.value = newFields
+    jsonError.value = ''
+    return true
+  } catch (e: unknown) {
+    jsonError.value = (e as Error).message
+    return false
+  }
+}
+
+function onModeSwitch() {
+  if (extraDataMode.value === 'json') {
+    // Switching to JSON — serialize structured fields
+    syncExtraFieldsToJson()
+  } else {
+    // Switching to structured — parse JSON
+    if (!syncJsonToExtraFields()) {
+      // Revert mode switch on parse error
+      extraDataMode.value = 'json'
+    }
+  }
+}
+
+async function fetchDbStructure() {
+  const source = props.modelValue.source as { connection?: string; table?: string } | undefined
+  if (!source?.connection || !source?.table) return
+  try {
+    dbEntityStructure.value = await adapterApi.getEntityStructure(source.connection, source.table)
+  } catch {
+    // Backend unavailable — silently degrade
+  }
+}
+
+onMounted(async () => {
   // Initialize from model value
   fieldsData.value = { ...props.modelValue }
 
@@ -212,11 +453,25 @@ onMounted(() => {
   if (props.nodeType === 'edge') {
     selectedEdgeType.value = (props.modelValue.type as string) || 'default'
   }
+
+  // For nodes, init extra fields (after schema is resolved)
+  if (props.nodeType !== 'edge') {
+    // Fetch DB structure first if node is DB-sourced (enriches field types)
+    await fetchDbStructure()
+    initExtraFields()
+  }
 })
 
-// Watch for node type changes to update fields
+// Watch for node type changes to update fields and re-classify extra fields
 watch(selectedNodeType, (newType) => {
   fieldsData.value.node_type = newType
+  if (props.nodeType !== 'edge') {
+    // Merge current extra fields back into fieldsData before re-init
+    for (const f of extraFields.value) {
+      if (f.name) fieldsData.value[f.name] = f.value
+    }
+    initExtraFields()
+  }
 })
 
 const save = () => {
@@ -238,6 +493,48 @@ const save = () => {
     nodeData.type = selectedEdgeType.value
   } else {
     nodeData.node_type = selectedNodeType.value
+
+    // Merge extra fields
+    if (extraDataMode.value === 'json') {
+      if (!syncJsonToExtraFields()) {
+        errorMessage.value = 'Fix JSON errors before saving'
+        return
+      }
+    }
+
+    // Remove old extra keys (keys not in schema or visual fields)
+    const schemaFields = getSchemaFieldNames()
+    for (const key of Object.keys(nodeData)) {
+      if (!VISUAL_FIELDS.has(key) && !schemaFields.has(key)) {
+        delete nodeData[key]
+      }
+    }
+
+    // Validate and add current extra fields
+    const extraNames = new Set<string>()
+    for (const field of extraFields.value) {
+      if (!field.name) continue
+      if (extraNames.has(field.name)) {
+        errorMessage.value = `Duplicate extra field: "${field.name}"`
+        return
+      }
+      if (schemaFields.has(field.name) || VISUAL_FIELDS.has(field.name)) {
+        errorMessage.value = `"${field.name}" conflicts with an existing field`
+        return
+      }
+      extraNames.add(field.name)
+
+      // Type coercion
+      let value = field.value
+      if (field.type === 'number') {
+        value = Number(value) || 0
+      } else if (field.type === 'boolean') {
+        value = Boolean(value)
+      } else {
+        value = value != null ? String(value) : ''
+      }
+      nodeData[field.name] = value
+    }
   }
 
   emit('update:modelValue', nodeData)
@@ -283,5 +580,45 @@ const save = () => {
   background-color: color-mix(in srgb, var(--p-red-500) 20%, transparent);
   border-color: var(--p-red-400);
   color: var(--p-red-300);
+}
+
+.extra-data-mode-toggle {
+  transform: scale(0.85);
+}
+
+.extra-field-type-select {
+  width: 110px;
+  flex-shrink: 0;
+}
+
+.extra-field-row {
+  padding: 0.5rem;
+  border: 1px solid var(--p-surface-200);
+  border-radius: var(--p-border-radius);
+  background: var(--p-surface-50);
+}
+
+:root.gde-dark .extra-field-row {
+  border-color: var(--p-surface-600);
+  background: var(--p-surface-800);
+}
+
+.db-source-info {
+  font-size: 0.85rem;
+  color: var(--p-primary-color);
+  padding: 0.25rem 0.5rem;
+  background: color-mix(in srgb, var(--p-primary-color) 10%, transparent);
+  border-radius: var(--p-border-radius);
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.json-error {
+  font-size: 0.85rem;
+  color: var(--p-red-500);
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
 }
 </style>
