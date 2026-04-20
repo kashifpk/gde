@@ -10,13 +10,15 @@ from typing import Type
 from .base import DatabaseAdapter, EntityData, EntityStructure, LinkedData
 from .postgresql import PostgreSQLAdapter
 from .sqlite import SQLiteAdapter
+from .arangodb import ArangoDBAdapter
+from .age import AGEAdapter
 
 # Registry of available adapters
 ADAPTERS: dict[str, Type[DatabaseAdapter]] = {
     "postgresql": PostgreSQLAdapter,
     "sqlite": SQLiteAdapter,
-    # "arangodb": ArangoDBAdapter,  # TODO
-    # "age": AGEAdapter,  # TODO
+    "arangodb": ArangoDBAdapter,
+    "age": AGEAdapter,
 }
 
 
@@ -40,6 +42,8 @@ __all__ = [
     "LinkedData",
     "PostgreSQLAdapter",
     "SQLiteAdapter",
+    "ArangoDBAdapter",
+    "AGEAdapter",
     "get_adapter_class",
     "list_available_adapters",
     "ADAPTERS",

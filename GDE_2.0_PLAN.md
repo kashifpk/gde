@@ -1124,12 +1124,9 @@ bun update @vue-flow/core @vue-flow/background @vue-flow/controls @vue-flow/mini
 - [x] Database adapter base class + PostgreSQL adapter + API endpoints
 
 ### Remaining GDE Work
-- [ ] Database Browser tab (connect to live databases via adapters)
 - [ ] Query panel (native SQL/AQL/Cypher execution)
 - [ ] ArangoDB adapter
 - [ ] Apache AGE adapter
-- [ ] Drag-and-drop from Database Browser to canvas (import records as nodes)
-- [ ] Linked nodes view in detail panel (show connected nodes)
 - [ ] Undo/redo
 - [ ] Export (PNG, SVG, JSON)
 
