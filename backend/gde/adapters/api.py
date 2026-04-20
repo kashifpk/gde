@@ -21,7 +21,6 @@ log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v2", tags=["adapters"])
 
 # Active connections stored in memory
-# In production, consider using a more robust connection management system
 _connections: dict[str, DatabaseAdapter] = {}
 
 # Directory for uploaded database files
@@ -29,6 +28,9 @@ UPLOAD_DIR = Path(os.environ.get("GDE_UPLOAD_DIR", "data/uploads"))
 
 # Path for global types file
 GLOBAL_TYPES_FILE = Path(os.environ.get("GDE_GLOBAL_TYPES_FILE", "data/global-types.json"))
+
+# Path for saved connection configs (persisted across restarts)
+CONNECTIONS_FILE = Path(os.environ.get("GDE_CONNECTIONS_FILE", "data/connections.json"))
 
 
 class ConnectionConfig(BaseModel):
@@ -52,6 +54,70 @@ class QueryRequest(BaseModel):
 
     query: str
     params: dict[str, Any] | None = None
+
+
+# -- Connection persistence --
+
+
+def _read_saved_connections() -> list[dict[str, Any]]:
+    """Read saved connection configs from JSON file."""
+    if CONNECTIONS_FILE.is_file():
+        try:
+            return json.loads(CONNECTIONS_FILE.read_text())
+        except (json.JSONDecodeError, OSError) as e:
+            log.warning(f"Failed to read connections file: {e}")
+    return []
+
+
+def _write_saved_connections(configs: list[dict[str, Any]]) -> None:
+    """Write connection configs to JSON file."""
+    CONNECTIONS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    CONNECTIONS_FILE.write_text(json.dumps(configs, indent=2))
+
+
+def _save_connection_config(conn_config: ConnectionConfig) -> None:
+    """Add a connection config to the saved file."""
+    configs = _read_saved_connections()
+    # Replace if same name exists, otherwise append
+    configs = [c for c in configs if c["name"] != conn_config.name]
+    configs.append(conn_config.model_dump())
+    _write_saved_connections(configs)
+
+
+def _remove_connection_config(name: str) -> None:
+    """Remove a connection config from the saved file."""
+    configs = _read_saved_connections()
+    configs = [c for c in configs if c["name"] != name]
+    _write_saved_connections(configs)
+
+
+async def restore_saved_connections() -> None:
+    """Reconnect all previously saved connections on startup."""
+    configs = _read_saved_connections()
+    if not configs:
+        return
+
+    log.info(f"Restoring {len(configs)} saved connection(s)...")
+    for cfg in configs:
+        name = cfg.get("name", "")
+        adapter_type = cfg.get("adapter", "")
+        config = cfg.get("config", {})
+
+        if name in _connections:
+            continue
+
+        try:
+            adapter_class = get_adapter_class(adapter_type)
+            adapter = adapter_class(**config)
+            await adapter.connect()
+            if await adapter.health_check():
+                _connections[name] = adapter
+                log.info(f"  Restored connection '{name}' ({adapter_type})")
+            else:
+                await adapter.disconnect()
+                log.warning(f"  Connection '{name}' restored but health check failed, skipping")
+        except Exception as e:
+            log.warning(f"  Failed to restore connection '{name}': {e}")
 
 
 # -- Adapter discovery --
@@ -187,6 +253,7 @@ async def create_connection(conn_config: ConnectionConfig) -> dict[str, str]:
         raise HTTPException(status_code=500, detail="Connection health check failed")
 
     _connections[conn_config.name] = adapter
+    _save_connection_config(conn_config)
     log.info(f"Created connection '{conn_config.name}' using {conn_config.adapter}")
 
     return {"status": "connected", "name": conn_config.name}
@@ -231,6 +298,7 @@ async def close_connection(name: str, delete_file: bool = False) -> dict[str, st
         await adapter.disconnect()
 
     del _connections[name]
+    _remove_connection_config(name)
     log.info(f"Closed connection '{name}'")
 
     result = {"status": "disconnected", "name": name}

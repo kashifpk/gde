@@ -4,7 +4,7 @@ from fastapi import FastAPI
 from starlette.middleware.cors import CORSMiddleware
 
 from .api import router as api_router
-from .adapters.api import router as adapters_router
+from .adapters.api import router as adapters_router, restore_saved_connections
 from .settings import get_settings
 from .log_config import configure_logging
 from .app_init import app_init, app_cleanup
@@ -17,6 +17,7 @@ settings = get_settings()
 async def lifespan(app: FastAPI):
     "Code that runs before application startup and shutdown"
     app_init()
+    await restore_saved_connections()
 
     yield
 
