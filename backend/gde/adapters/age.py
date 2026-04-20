@@ -13,12 +13,17 @@ from psycopg_pool import AsyncConnectionPool
 from .base import DatabaseAdapter, EntityData, EntityStructure, LinkedData
 from ._age_common import (
     _TYPE_MAP,
+    GraphSchema,
     _check_ident,
     _cypher_literal,
     _edge_to_record,
+    _load_schema,
     _parse_agtype,
     _parse_return_columns,
+    _schema_to_fields,
     _setup_age_connection,
+    _validate_partial_record,
+    _validate_record,
     _vertex_to_record,
 )
 
@@ -34,6 +39,8 @@ class AGEAdapter(DatabaseAdapter):
         user: str = "postgres",
         password: str = "",
         graph_name: str = "graph",
+        schema_path: str | None = None,
+        schema_json: dict[str, Any] | None = None,
     ):
         self.host = host
         self.port = port
@@ -42,6 +49,23 @@ class AGEAdapter(DatabaseAdapter):
         self.password = password
         self.graph_name = _check_ident(graph_name, "graph name")
         self._pool: AsyncConnectionPool | None = None
+
+        # Optional schema: exactly one of schema_path / schema_json may be set.
+        if schema_path is not None and schema_json is not None:
+            raise ValueError(
+                "AGEAdapter: pass schema_path OR schema_json, not both"
+            )
+        self.schema: GraphSchema | None = None
+        if schema_path is not None:
+            self.schema = _load_schema(schema_path)
+        elif schema_json is not None:
+            self.schema = _load_schema(schema_json)
+
+        if self.schema is not None and self.schema.graph_name != self.graph_name:
+            raise ValueError(
+                f"Schema graphName {self.schema.graph_name!r} does not match "
+                f"adapter graph_name {self.graph_name!r}"
+            )
 
     def _dsn(self) -> str:
         return (
@@ -156,7 +180,10 @@ class AGEAdapter(DatabaseAdapter):
             "AND name != '_ag_label_vertex' AND name != '_ag_label_edge'",
             (self.graph_name,),
         )
-        return sorted(row["name"] for row in rows)
+        live = {row["name"] for row in rows}
+        if self.schema is not None:
+            return sorted(live | set(self.schema.all_labels()))
+        return sorted(live)
 
     # -- Structure --
 
@@ -165,6 +192,26 @@ class AGEAdapter(DatabaseAdapter):
             raise RuntimeError("Not connected. Call connect() first.")
 
         _check_ident(entity_name, "label")
+
+        # Schema-first: if the label is declared in the loaded schema, project
+        # its JSON-Schema properties into the structure. Falls through to live
+        # sampling for labels the schema doesn't cover.
+        if self.schema is not None:
+            label_schema = self.schema.label(entity_name)
+            if label_schema is not None:
+                is_edge = entity_name in self.schema.edges
+                fields: list[dict[str, Any]] = [
+                    {"name": "_id", "type": "INTEGER", "nullable": False},
+                ]
+                fields.extend(_schema_to_fields(label_schema))
+                return EntityStructure(
+                    name=entity_name,
+                    entity_type="edge" if is_edge else "vertex",
+                    fields=fields,
+                    primary_key="_id",
+                    source_entity=label_schema.from_label if is_edge else None,
+                    target_entity=label_schema.to_label if is_edge else None,
+                )
 
         # Determine if vertex or edge label
         rows = await self._sql(
@@ -182,7 +229,7 @@ class AGEAdapter(DatabaseAdapter):
         entity_type = "edge" if is_edge else "vertex"
 
         # Infer fields from a sample
-        fields: list[dict[str, Any]] = [
+        fields = [
             {"name": "_id", "type": "INTEGER", "nullable": False},
         ]
 
@@ -418,6 +465,11 @@ class AGEAdapter(DatabaseAdapter):
 
         _check_ident(entity_name, "label")
 
+        if self.schema is not None:
+            label_schema = self.schema.label(entity_name)
+            if label_schema is not None:
+                _validate_record(label_schema, data)
+
         # Build property map for Cypher with validated keys and escaped values.
         props = ", ".join(
             f"{_check_ident(k, 'property name')}: {_cypher_literal(v)}"
@@ -440,6 +492,11 @@ class AGEAdapter(DatabaseAdapter):
             raise RuntimeError("Not connected. Call connect() first.")
 
         _check_ident(entity_name, "label")
+
+        if self.schema is not None:
+            label_schema = self.schema.label(entity_name)
+            if label_schema is not None:
+                _validate_partial_record(label_schema, data)
 
         try:
             record_id_int = int(record_id)
