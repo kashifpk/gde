@@ -84,6 +84,7 @@
               :max-zoom="4"
               :zoom-on-double-click="false"
               :pan-on-drag="true"
+              :default-edge-options="{ markerEnd: MarkerType.ArrowClosed }"
               @node-click="onNodeClick"
               @node-context-menu="onNodeContextMenu"
               @edge-click="onEdgeClick"
@@ -205,7 +206,7 @@
 
 <script setup lang="ts">
 import { ref, onMounted, computed, markRaw, watch } from "vue";
-import { VueFlow, useVueFlow } from '@vue-flow/core'
+import { VueFlow, useVueFlow, MarkerType } from '@vue-flow/core'
 import { Background } from '@vue-flow/background'
 import { MiniMap } from '@vue-flow/minimap'
 import { Controls } from '@vue-flow/controls'
@@ -404,7 +405,7 @@ function initializeVisibility() {
 }
 
 function presentationActive(): boolean {
-  return visibleNodeIds.value.size > 0
+  return !!appStore.presentation
 }
 
 function getHiddenNeighbors(nodeId: string): NodeData[] {
@@ -621,7 +622,6 @@ function saveNodesToStore() {
     const source = data.source
     delete data.source
     delete data._hiddenNeighborCount
-    delete data.label
     delete data.color
     // Only strip icon if the type doesn't have it as a user data field
     const typeDef = appStore.nodeTypesMap[vfNode.type || 'default']

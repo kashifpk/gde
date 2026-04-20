@@ -48,10 +48,14 @@ const circleStyle = computed(() => ({
 
 // Define connection handles
 const handles = [
-  { id: 'top', type: 'target', position: Position.Top },
-  { id: 'bottom', type: 'source', position: Position.Bottom },
-  { id: 'left', type: 'target', position: Position.Left },
-  { id: 'right', type: 'source', position: Position.Right }
+  { id: 'top-target', type: 'target', position: Position.Top },
+  { id: 'top-source', type: 'source', position: Position.Top },
+  { id: 'bottom-target', type: 'target', position: Position.Bottom },
+  { id: 'bottom-source', type: 'source', position: Position.Bottom },
+  { id: 'left-target', type: 'target', position: Position.Left },
+  { id: 'left-source', type: 'source', position: Position.Left },
+  { id: 'right-target', type: 'target', position: Position.Right },
+  { id: 'right-source', type: 'source', position: Position.Right },
 ]
 </script>
 
