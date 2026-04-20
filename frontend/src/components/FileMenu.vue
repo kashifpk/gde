@@ -30,17 +30,58 @@
       @click="handleSaveAs"
     />
     <Divider layout="vertical" />
-    <span class="file-name text-sm" :class="{ 'text-orange-500': store.isDirty }">
+    <input
+      v-if="editingName"
+      ref="nameInputRef"
+      v-model="editNameValue"
+      class="file-name-input text-sm"
+      @keydown.enter="commitName"
+      @keydown.escape="cancelName"
+      @blur="commitName"
+    />
+    <span
+      v-else
+      class="file-name text-sm"
+      :class="{ 'text-orange-500': store.isDirty }"
+      @dblclick="startEditName"
+      v-tooltip.bottom="'Double-click to rename'"
+    >
       {{ store.fileName }}{{ store.isDirty ? ' *' : '' }}
     </span>
   </div>
 </template>
 
 <script setup lang="ts">
-import { onMounted, onUnmounted } from 'vue'
+import { ref, nextTick, onMounted, onUnmounted } from 'vue'
 import { useAppStore } from '../stores/app'
 
 const store = useAppStore()
+
+// Inline name editing
+const editingName = ref(false)
+const editNameValue = ref('')
+const nameInputRef = ref<HTMLInputElement | null>(null)
+
+function startEditName() {
+  editNameValue.value = store.fileName
+  editingName.value = true
+  nextTick(() => {
+    nameInputRef.value?.select()
+  })
+}
+
+function commitName() {
+  if (!editingName.value) return
+  const trimmed = editNameValue.value.trim()
+  if (trimmed && trimmed !== store.fileName) {
+    store.setFileName(trimmed)
+  }
+  editingName.value = false
+}
+
+function cancelName() {
+  editingName.value = false
+}
 
 const emit = defineEmits<{
   (e: 'fileOpened'): void
@@ -113,5 +154,18 @@ onUnmounted(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  cursor: default;
+}
+
+.file-name-input {
+  font-family: monospace;
+  font-size: inherit;
+  max-width: 200px;
+  padding: 0.1rem 0.3rem;
+  border: 1px solid var(--p-primary-color);
+  border-radius: 4px;
+  outline: none;
+  background: var(--p-content-background);
+  color: var(--p-text-color);
 }
 </style>
