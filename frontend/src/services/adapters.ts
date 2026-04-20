@@ -22,16 +22,27 @@ export interface ConnectionConfig {
   config: Record<string, unknown>
 }
 
+export interface EntityField {
+  name: string
+  type: string
+  nullable: boolean
+  default?: unknown
+  max_length?: number | null
+  // JSON-Schema-derived hints (present when a schema document drives the structure)
+  enum?: Array<string | number | boolean | null>
+  pattern?: string
+  format?: string
+  minimum?: number
+  maximum?: number
+  minLength?: number
+  maxLength?: number
+  description?: string
+}
+
 export interface EntityStructure {
   name: string
   entity_type: string
-  fields: Array<{
-    name: string
-    type: string
-    nullable: boolean
-    default: string | null
-    max_length: number | null
-  }>
+  fields: EntityField[]
   primary_key: string | string[] | null
   source_entity: string | null
   target_entity: string | null
@@ -63,9 +74,11 @@ export interface AdapterConfig {
   fields: Array<{
     key: string
     label: string
-    type: 'text' | 'number' | 'password' | 'file'
+    type: 'text' | 'number' | 'password' | 'file' | 'json-file'
     default?: string | number
     required?: boolean
+    // 'json-file' only: description shown under the drop zone
+    help?: string
   }>
 }
 
@@ -115,6 +128,13 @@ export const ADAPTER_CONFIGS: Record<string, AdapterConfig> = {
       { key: 'user', label: 'Username', type: 'text', default: 'postgres', required: true },
       { key: 'password', label: 'Password', type: 'password', required: false },
       { key: 'graph_name', label: 'Graph Name', type: 'text', required: true },
+      {
+        key: 'schema_json',
+        label: 'Schema (optional)',
+        type: 'json-file',
+        required: false,
+        help: 'JSON document describing vertices, edges, and relationships. Leave blank to infer structure from live data.',
+      },
     ]
   }
 }

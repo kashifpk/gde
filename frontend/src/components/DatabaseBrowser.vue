@@ -119,11 +119,35 @@
                 <span class="text-sm opacity-60">Uploading...</span>
               </div>
             </div>
+            <div v-else-if="field.type === 'json-file'" class="file-upload-field">
+              <div v-if="!schemaFiles[field.key]" class="file-drop-zone compact" @click="triggerJsonFileInput(field.key)" @dragover.prevent @drop.prevent="onJsonFileDrop($event, field.key)">
+                <i class="pi pi-code text-xl mb-2 opacity-40"></i>
+                <span class="text-sm opacity-60">Click to load schema file or drag & drop</span>
+                <span class="text-xs opacity-40 mt-1">.json</span>
+              </div>
+              <div v-else class="file-selected">
+                <i class="pi pi-check-circle text-lg mr-2 text-green-500"></i>
+                <div class="flex-1">
+                  <div class="font-semibold text-sm">{{ schemaFiles[field.key].name }}</div>
+                  <div class="text-xs opacity-60">
+                    graph: {{ schemaFiles[field.key].graphName }}
+                    · {{ schemaFiles[field.key].vertexCount }} vertices
+                    · {{ schemaFiles[field.key].edgeCount }} edges
+                  </div>
+                </div>
+                <Button icon="pi pi-times" text size="small" severity="secondary" @click="clearJsonFile(field.key)" v-tooltip="'Remove'" />
+              </div>
+              <div v-if="field.help" class="text-xs opacity-60 mt-1">{{ field.help }}</div>
+              <div v-if="schemaErrors[field.key]" class="text-xs text-red-500 mt-1">
+                <i class="pi pi-exclamation-triangle mr-1"></i>{{ schemaErrors[field.key] }}
+              </div>
+            </div>
           </div>
         </template>
 
         <!-- Hidden file input (outside v-for to avoid array ref) -->
         <input ref="fileInputRef" type="file" accept=".db,.sqlite,.sqlite3" class="hidden-file-input" @change="onFileInputChange" />
+        <input ref="jsonFileInputRef" type="file" accept=".json,application/json" class="hidden-file-input" @change="onJsonFileInputChange" />
 
         <!-- Error -->
         <div v-if="connectionError" class="p-3 border-round bg-red-50 text-red-500 text-sm">
@@ -302,6 +326,18 @@ const uploadedFileSize = ref('')
 const fileInputRef = ref<HTMLInputElement | null>(null)
 const pendingFileFieldKey = ref('')
 
+// JSON schema file state (per field key, since a config may have multiple)
+interface SchemaFileInfo {
+  name: string
+  graphName: string
+  vertexCount: number
+  edgeCount: number
+}
+const schemaFiles = ref<Record<string, SchemaFileInfo>>({})
+const schemaErrors = ref<Record<string, string>>({})
+const jsonFileInputRef = ref<HTMLInputElement | null>(null)
+const pendingJsonFieldKey = ref('')
+
 // Disconnect confirm state
 const disconnectTargetName = ref('')
 const deleteFileOnDisconnect = ref(false)
@@ -353,6 +389,8 @@ function selectAdapter(adapter: string) {
   // Reset file upload state when switching adapters
   uploadedFileName.value = ''
   uploadedFileSize.value = ''
+  schemaFiles.value = {}
+  schemaErrors.value = {}
 }
 
 async function refreshConnections() {
@@ -586,6 +624,66 @@ function clearUploadedFile(fieldKey: string) {
   uploadedFileSize.value = ''
 }
 
+// -- JSON schema file methods --
+
+function triggerJsonFileInput(fieldKey: string) {
+  pendingJsonFieldKey.value = fieldKey
+  jsonFileInputRef.value?.click()
+}
+
+function onJsonFileInputChange(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (file && pendingJsonFieldKey.value) {
+    handleJsonFile(file, pendingJsonFieldKey.value)
+  }
+  input.value = ''
+}
+
+function onJsonFileDrop(event: DragEvent, fieldKey: string) {
+  const file = event.dataTransfer?.files?.[0]
+  if (file) handleJsonFile(file, fieldKey)
+}
+
+async function handleJsonFile(file: File, fieldKey: string) {
+  delete schemaErrors.value[fieldKey]
+  try {
+    const text = await file.text()
+    const parsed = JSON.parse(text)
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('Schema must be a JSON object')
+    }
+    if (typeof parsed.graphName !== 'string') {
+      throw new Error('Schema is missing a string "graphName"')
+    }
+    const vertices = (parsed.vertices && typeof parsed.vertices === 'object') ? parsed.vertices : {}
+    const edges = (parsed.edges && typeof parsed.edges === 'object') ? parsed.edges : {}
+
+    newConnection.value.config[fieldKey] = parsed
+    schemaFiles.value[fieldKey] = {
+      name: file.name,
+      graphName: parsed.graphName,
+      vertexCount: Object.keys(vertices).length,
+      edgeCount: Object.keys(edges).length,
+    }
+
+    // Auto-fill graph_name to match if still blank
+    if (!newConnection.value.config.graph_name) {
+      newConnection.value.config.graph_name = parsed.graphName
+    }
+  } catch (e: unknown) {
+    delete newConnection.value.config[fieldKey]
+    delete schemaFiles.value[fieldKey]
+    schemaErrors.value[fieldKey] = (e as Error).message || 'Invalid JSON'
+  }
+}
+
+function clearJsonFile(fieldKey: string) {
+  delete newConnection.value.config[fieldKey]
+  delete schemaFiles.value[fieldKey]
+  delete schemaErrors.value[fieldKey]
+}
+
 onMounted(async () => {
   try {
     availableAdapters.value = await adapterApi.listAdapters()
@@ -721,6 +819,10 @@ onMounted(async () => {
 .file-drop-zone:hover {
   border-color: var(--p-primary-color);
   background: var(--p-highlight-background);
+}
+
+.file-drop-zone.compact {
+  padding: 0.75rem;
 }
 
 .file-selected {

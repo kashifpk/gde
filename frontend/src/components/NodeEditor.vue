@@ -132,12 +132,19 @@
       <div v-if="extraDataMode === 'structured'">
         <div v-for="(field, index) in extraFields" :key="index" class="extra-field-row mb-3">
           <div class="flex align-items-center gap-2 mb-1">
-            <InputText
-              v-model="field.name"
-              placeholder="Field name"
-              class="flex-grow-1"
-              size="small"
-            />
+            <div class="flex-grow-1 flex align-items-center gap-1">
+              <InputText
+                v-model="field.name"
+                placeholder="Field name"
+                class="flex-grow-1"
+                size="small"
+              />
+              <span
+                v-if="field.required"
+                class="required-marker"
+                v-tooltip.top="'Required by schema'"
+              >*</span>
+            </div>
             <Select
               v-model="field.type"
               :options="extraFieldTypeOptions"
@@ -155,9 +162,18 @@
               @click="extraFields.splice(index, 1)"
             />
           </div>
-          <!-- Value input based on type -->
+          <!-- Value input based on type + schema hints -->
+          <Select
+            v-if="field.enumOptions && field.enumOptions.length > 0"
+            v-model="field.value"
+            :options="field.enumOptions"
+            placeholder="Select value"
+            class="w-full"
+            size="small"
+            :showClear="!field.required"
+          />
           <Textarea
-            v-if="field.type === 'text'"
+            v-else-if="field.type === 'text'"
             v-model="field.value"
             class="w-full"
             rows="2"
@@ -169,6 +185,8 @@
             v-model="field.value"
             class="w-full"
             size="small"
+            :min="field.minimum"
+            :max="field.maximum"
           />
           <div v-else-if="field.type === 'boolean'" class="flex align-items-center gap-2 mt-1">
             <Checkbox v-model="field.value" :binary="true" />
@@ -181,6 +199,9 @@
             placeholder="Value"
             size="small"
           />
+          <div v-if="field.description" class="field-description text-xs opacity-60 mt-1">
+            {{ field.description }}
+          </div>
         </div>
         <Button
           label="Add Field"
@@ -272,8 +293,19 @@ const selectedEdgeType = ref('default')
 const selectedNodeType = ref('default')
 
 // Extra data state
+interface ExtraField {
+  name: string
+  type: string
+  value: unknown
+  // Hints sourced from the connection's EntityStructure (schema-driven):
+  enumOptions?: Array<string | number | boolean | null>
+  minimum?: number
+  maximum?: number
+  required?: boolean
+  description?: string
+}
 const extraDataMode = ref<'structured' | 'json'>('structured')
-const extraFields = ref<Array<{ name: string; type: string; value: unknown }>>([])
+const extraFields = ref<ExtraField[]>([])
 const extraJsonText = ref('{}')
 const jsonError = ref('')
 const extraDataExpanded = ref(false)
@@ -361,19 +393,39 @@ function mapDbType(dbType: string): string {
   return 'string'
 }
 
+function deriveFieldHints(key: string, inferredType: string): Partial<ExtraField> {
+  const out: Partial<ExtraField> = { type: inferredType }
+  if (!dbEntityStructure.value) return out
+  const dbField = dbEntityStructure.value.fields.find(f => f.name === key)
+  if (!dbField) return out
+
+  out.type = mapDbType(dbField.type)
+  if (dbField.enum && dbField.enum.length > 0) out.enumOptions = dbField.enum
+  if (typeof dbField.minimum === 'number') out.minimum = dbField.minimum
+  if (typeof dbField.maximum === 'number') out.maximum = dbField.maximum
+  if (dbField.nullable === false) out.required = true
+  if (dbField.description) out.description = dbField.description
+  return out
+}
+
 function initExtraFields() {
   const schemaFields = getSchemaFieldNames()
-  const extras: Array<{ name: string; type: string; value: unknown }> = []
+  const extras: ExtraField[] = []
 
   for (const [key, value] of Object.entries(fieldsData.value)) {
     if (VISUAL_FIELDS.has(key) || schemaFields.has(key)) continue
-    let type = inferFieldType(value)
-    // If we have DB structure, use it for type
-    if (dbEntityStructure.value) {
-      const dbField = dbEntityStructure.value.fields.find(f => f.name === key)
-      if (dbField) type = mapDbType(dbField.type)
-    }
-    extras.push({ name: key, type, value: value ?? '' })
+    const inferred = inferFieldType(value)
+    const hints = deriveFieldHints(key, inferred)
+    extras.push({
+      name: key,
+      type: hints.type ?? inferred,
+      value: value ?? '',
+      enumOptions: hints.enumOptions,
+      minimum: hints.minimum,
+      maximum: hints.maximum,
+      required: hints.required,
+      description: hints.description,
+    })
   }
 
   extraFields.value = extras
@@ -399,14 +451,20 @@ function syncJsonToExtraFields(): boolean {
       jsonError.value = 'Must be a JSON object'
       return false
     }
-    const newFields: Array<{ name: string; type: string; value: unknown }> = []
+    const newFields: ExtraField[] = []
     for (const [key, value] of Object.entries(obj)) {
-      // Preserve type from existing field if present
       const existing = extraFields.value.find(f => f.name === key)
+      const inferred = existing?.type || inferFieldType(value)
+      const hints = deriveFieldHints(key, inferred)
       newFields.push({
         name: key,
-        type: existing?.type || inferFieldType(value),
-        value: value ?? ''
+        type: hints.type ?? inferred,
+        value: value ?? '',
+        enumOptions: hints.enumOptions,
+        minimum: hints.minimum,
+        maximum: hints.maximum,
+        required: hints.required,
+        description: hints.description,
       })
     }
     extraFields.value = newFields
@@ -620,5 +678,18 @@ const save = () => {
   display: flex;
   align-items: center;
   gap: 0.25rem;
+}
+
+.required-marker {
+  color: var(--p-red-500);
+  font-weight: bold;
+  font-size: 1rem;
+  line-height: 1;
+  padding: 0 0.25rem;
+  cursor: help;
+}
+
+.field-description {
+  font-style: italic;
 }
 </style>
