@@ -6,160 +6,21 @@ ag_catalog.cypher() function. Requires the AGE extension installed
 on the target PostgreSQL instance.
 """
 
-import json
-import re
 from typing import Any
 
-from psycopg import AsyncConnection
-from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 
 from .base import DatabaseAdapter, EntityData, EntityStructure, LinkedData
-
-# Regex to parse agtype values like: {...}::vertex or {...}::edge
-_AGTYPE_RE = re.compile(r"^(.+)::(vertex|edge|path)$", re.DOTALL)
-
-# AGE labels and property names must be valid identifiers. Validating against
-# this pattern before interpolating them into Cypher prevents injection via
-# entity names or filter keys (AGE's cypher() accepts no bind parameters for
-# the query body itself).
-_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-
-# Mapping from Python types to schema type names
-_TYPE_MAP = {
-    str: "STRING",
-    int: "INTEGER",
-    float: "FLOAT",
-    bool: "BOOLEAN",
-    list: "JSON",
-    dict: "JSON",
-}
-
-
-def _check_ident(name: str, kind: str = "identifier") -> str:
-    """Validate a Cypher identifier (label, property key). Raises on mismatch."""
-    if not isinstance(name, str) or not _IDENT_RE.match(name):
-        raise ValueError(f"Invalid {kind}: {name!r}")
-    return name
-
-
-def _cypher_literal(val: Any) -> str:
-    """Format a Python value as a safely-escaped Cypher literal.
-
-    AGE's cypher() function does not support bind parameters for values
-    embedded in the query body, so values must be escaped before interpolation.
-    """
-    if val is None:
-        return "null"
-    if isinstance(val, bool):
-        return "true" if val else "false"
-    if isinstance(val, (int, float)):
-        return str(val)
-    if isinstance(val, str):
-        escaped = (
-            val.replace("\\", "\\\\")
-            .replace("'", "\\'")
-            .replace("\n", "\\n")
-            .replace("\r", "\\r")
-            .replace("\t", "\\t")
-        )
-        return f"'{escaped}'"
-    if isinstance(val, list):
-        return "[" + ", ".join(_cypher_literal(v) for v in val) + "]"
-    if isinstance(val, dict):
-        return (
-            "{"
-            + ", ".join(
-                f"{_check_ident(k, 'property key')}: {_cypher_literal(v)}"
-                for k, v in val.items()
-            )
-            + "}"
-        )
-    return _cypher_literal(str(val))
-
-
-def _parse_agtype(value: Any) -> Any:
-    """Parse an agtype string into a Python dict.
-
-    AGE returns values like:
-      {"id": 123, "label": "Person", "properties": {"name": "Alice"}}::vertex
-    """
-    if not isinstance(value, str):
-        return value
-
-    m = _AGTYPE_RE.match(value.strip())
-    if m:
-        try:
-            return json.loads(m.group(1))
-        except json.JSONDecodeError:
-            return value
-    # Try plain JSON
-    try:
-        return json.loads(value)
-    except (json.JSONDecodeError, TypeError):
-        return value
-
-
-def _parse_return_columns(query: str) -> list[str]:
-    """Extract column aliases from a Cypher RETURN clause.
-
-    E.g. "MATCH (n) RETURN n, n.name AS name, count(*)" → ["n", "name", "col2"]
-    """
-    # Find the last RETURN keyword (not inside a string)
-    upper = query.upper()
-    idx = upper.rfind("RETURN ")
-    if idx == -1:
-        return ["result"]
-
-    # Get everything after RETURN, strip trailing clauses (ORDER BY, SKIP, LIMIT)
-    rest = query[idx + 7:]
-    for stop_kw in ("ORDER BY", "SKIP", "LIMIT", "UNION"):
-        stop_idx = rest.upper().find(stop_kw)
-        if stop_idx != -1:
-            rest = rest[:stop_idx]
-
-    # Split by comma, extract alias or expression name
-    parts = [p.strip() for p in rest.split(",")]
-    columns = []
-    for i, part in enumerate(parts):
-        if not part:
-            continue
-        # Check for AS alias
-        upper_part = part.upper()
-        as_idx = upper_part.rfind(" AS ")
-        if as_idx != -1:
-            alias = part[as_idx + 4:].strip().strip("`\"")
-            columns.append(alias)
-        else:
-            # Use the expression as-is if it's a simple identifier
-            clean = part.strip()
-            if clean.isidentifier():
-                columns.append(clean)
-            else:
-                columns.append(f"col{i}")
-
-    return columns if columns else ["result"]
-
-
-def _vertex_to_record(parsed: dict[str, Any]) -> dict[str, Any]:
-    """Flatten a parsed AGE vertex into a simple record dict."""
-    props = parsed.get("properties", {})
-    record: dict[str, Any] = {"_id": parsed.get("id"), "_label": parsed.get("label")}
-    record.update(props)
-    return record
-
-
-def _edge_to_record(parsed: dict[str, Any]) -> dict[str, Any]:
-    """Flatten a parsed AGE edge into a simple record dict."""
-    props = parsed.get("properties", {})
-    record: dict[str, Any] = {
-        "_id": parsed.get("id"),
-        "_label": parsed.get("label"),
-        "_start_id": parsed.get("start_id"),
-        "_end_id": parsed.get("end_id"),
-    }
-    record.update(props)
-    return record
+from ._age_common import (
+    _TYPE_MAP,
+    _check_ident,
+    _cypher_literal,
+    _edge_to_record,
+    _parse_agtype,
+    _parse_return_columns,
+    _setup_age_connection,
+    _vertex_to_record,
+)
 
 
 class AGEAdapter(DatabaseAdapter):
@@ -188,11 +49,6 @@ class AGEAdapter(DatabaseAdapter):
             f"user={self.user} password={self.password}"
         )
 
-    async def _setup_connection(self, conn: AsyncConnection) -> None:
-        """Set up AGE extension on a connection."""
-        await conn.execute("SET search_path = ag_catalog, '$user', public")
-        await conn.execute("LOAD 'age'")
-
     async def _cypher(
         self,
         query: str,
@@ -218,7 +74,7 @@ class AGEAdapter(DatabaseAdapter):
         sql = f"SELECT * FROM cypher('{self.graph_name}', $$ {query} $$) AS ({col_defs})"
 
         async with self._pool.connection() as conn:
-            await self._setup_connection(conn)
+            await _setup_age_connection(conn)
             cursor = await conn.execute(sql)
             rows = await cursor.fetchall()
 
@@ -257,7 +113,7 @@ class AGEAdapter(DatabaseAdapter):
 
         # Verify AGE extension is available and create graph if needed
         async with self._pool.connection() as conn:
-            await self._setup_connection(conn)
+            await _setup_age_connection(conn)
             # Check if graph exists
             row = await (
                 await conn.execute(
@@ -280,7 +136,7 @@ class AGEAdapter(DatabaseAdapter):
             return False
         try:
             async with self._pool.connection() as conn:
-                await self._setup_connection(conn)
+                await _setup_age_connection(conn)
                 await conn.execute(
                     f"SELECT * FROM cypher('{self.graph_name}', $$ RETURN 1 $$) AS (r agtype)"
                 )
