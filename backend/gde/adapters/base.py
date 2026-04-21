@@ -18,7 +18,11 @@ class EntityStructure(BaseModel):
     entity_type: str  # "table", "vertex", "edge", "collection", etc.
     fields: list[dict[str, Any]]  # [{name, type, nullable, default, ...}]
     primary_key: str | list[str] | None = None
-    # For edges/relationships
+    # For edges/relationships. These name the *entity type* the edge connects to
+    # — the vertex label (AGE), document collection (Arango), or referenced
+    # table (SQL foreign key). NOT a field name on the edge itself, and NOT a
+    # specific record id. When the adapter can't determine the linked entity
+    # (e.g. an empty edge collection on first inspection), these are None.
     source_entity: str | None = None
     target_entity: str | None = None
 

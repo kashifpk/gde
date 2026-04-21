@@ -232,12 +232,20 @@ class AGEAdapter(DatabaseAdapter):
         fields = [
             {"name": "_id", "type": "INTEGER", "nullable": False},
         ]
+        sampled_source_label: str | None = None
+        sampled_target_label: str | None = None
 
         try:
             if is_edge:
+                # Pull one edge plus its endpoint labels so the structure can
+                # report the type names it connects — not the pointer fields.
+                # When the first label() list is empty or the query fails,
+                # source/target stay None (correct for a not-yet-populated
+                # edge collection).
                 results = await self._cypher(
-                    f"MATCH ()-[e:{entity_name}]->() RETURN e LIMIT 1",
-                    columns=["e"],
+                    f"MATCH (src)-[e:{entity_name}]->(dst) "
+                    f"RETURN e, labels(src) AS src_labels, labels(dst) AS dst_labels LIMIT 1",
+                    columns=["e", "src_labels", "dst_labels"],
                 )
             else:
                 results = await self._cypher(
@@ -256,6 +264,13 @@ class AGEAdapter(DatabaseAdapter):
                             "nullable": True,
                         }
                     )
+                if is_edge:
+                    src_labels = results[0].get("src_labels")
+                    dst_labels = results[0].get("dst_labels")
+                    if isinstance(src_labels, list) and src_labels:
+                        sampled_source_label = str(src_labels[0])
+                    if isinstance(dst_labels, list) and dst_labels:
+                        sampled_target_label = str(dst_labels[0])
         except Exception:
             pass  # No data yet — return minimal structure
 
@@ -264,8 +279,8 @@ class AGEAdapter(DatabaseAdapter):
             entity_type=entity_type,
             fields=fields,
             primary_key="_id",
-            source_entity="_start_id" if is_edge else None,
-            target_entity="_end_id" if is_edge else None,
+            source_entity=sampled_source_label if is_edge else None,
+            target_entity=sampled_target_label if is_edge else None,
         )
 
     # -- Data --

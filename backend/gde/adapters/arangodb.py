@@ -24,6 +24,23 @@ _TYPE_MAP = {
 }
 
 
+def _collection_from_handle(handle: Any) -> str | None:
+    """Extract the collection name from an Arango document handle.
+
+    Arango edge docs store endpoints as `<collection>/<key>` strings in
+    `_from` / `_to`. Returns None for anything that doesn't match that
+    shape (empty value, missing slash, non-string).
+
+    Heterogeneous edge collections (edges that legitimately span multiple
+    vertex collections) will surface only the sampled endpoint's collection.
+    Treat the value as a hint rather than ground truth.
+    """
+    if not isinstance(handle, str) or "/" not in handle:
+        return None
+    collection, _, _ = handle.partition("/")
+    return collection or None
+
+
 class ArangoDBAdapter(DatabaseAdapter):
     """ArangoDB adapter using python-arango with async wrappers."""
 
@@ -108,13 +125,16 @@ class ArangoDBAdapter(DatabaseAdapter):
 
             # Infer fields from a sample document
             fields: list[dict[str, Any]] = []
+            sampled_source: str | None = None
+            sampled_target: str | None = None
             cursor = db.aql.execute(
                 "FOR doc IN @@col LIMIT 1 RETURN doc",
                 bind_vars={"@col": entity_name},
             )
             docs = list(cursor)
             if docs:
-                for key, value in docs[0].items():
+                sample = docs[0]
+                for key, value in sample.items():
                     if key.startswith("_"):
                         continue  # skip internal fields like _id, _key, _rev
                     fields.append(
@@ -124,6 +144,9 @@ class ArangoDBAdapter(DatabaseAdapter):
                             "nullable": True,
                         }
                     )
+                if is_edge:
+                    sampled_source = _collection_from_handle(sample.get("_from"))
+                    sampled_target = _collection_from_handle(sample.get("_to"))
 
             # Always include _key as primary key field
             fields.insert(
@@ -135,8 +158,8 @@ class ArangoDBAdapter(DatabaseAdapter):
                 entity_type=entity_type,
                 fields=fields,
                 primary_key="_key",
-                source_entity="_from" if is_edge else None,
-                target_entity="_to" if is_edge else None,
+                source_entity=sampled_source if is_edge else None,
+                target_entity=sampled_target if is_edge else None,
             )
 
         return await asyncio.to_thread(_structure)
